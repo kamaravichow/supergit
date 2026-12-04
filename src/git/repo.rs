@@ -585,7 +585,10 @@ impl GitRepo {
 
     pub fn blame(&self, path: &str) -> Result<Vec<BlameLine>> {
         let blame = self.repo.blame_file(Path::new(path), None)?;
-        let content = fs::read(self.workdir.join(path))?;
+        // Blame describes the committed file, so show HEAD's text for line numbers to match.
+        let tree = self.head_tree().ok_or_else(|| anyhow!("There are no commits to blame yet"))?;
+        let blob = tree.get_path(Path::new(path))?.to_object(&self.repo)?.peel_to_blob()?;
+        let content = blob.content().to_vec();
         let text = String::from_utf8_lossy(&content);
         let mut commit_cache: HashMap<Oid, (String, i64)> = HashMap::new();
 
