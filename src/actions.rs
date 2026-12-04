@@ -12,6 +12,31 @@ use crate::ui::dialogs::Dialog;
 pub enum View {
     Changes,
     History,
+    Review,
+    Map,
+}
+
+impl View {
+    pub const ALL: [View; 4] = [View::Changes, View::History, View::Review, View::Map];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            View::Changes => "Changes",
+            View::History => "Commit Graph",
+            View::Review => "Review",
+            View::Map => "Code Map",
+        }
+    }
+
+    /// The digit used with the command key to switch to this view.
+    pub fn shortcut_digit(self) -> &'static str {
+        match self {
+            View::Changes => "1",
+            View::History => "2",
+            View::Review => "3",
+            View::Map => "4",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -26,6 +51,9 @@ pub enum Action {
     Refresh,
     SetView(View),
     ShowDialog(Dialog),
+    OpenCommandPalette,
+    ToggleDarkMode,
+    SetConflictDetection(bool),
 
     // Working tree
     SelectChange(ChangeArea, String),
@@ -42,6 +70,8 @@ pub enum Action {
     IgnorePattern(String),
     ResolveConflict { path: String, ours: bool },
     MarkResolved(String),
+    /// Write the merge tool's output and stage the file.
+    SaveMergeResolution,
     Commit { amend: bool },
 
     // Branches
@@ -68,6 +98,8 @@ pub enum Action {
     SelectCommit(Oid),
     SelectCommitFile(usize),
     LoadMoreHistory,
+    /// Open the Review view comparing `head` against `base`.
+    Compare { base: String, head: String },
     CherryPick(Oid),
     Revert(Oid),
     Reset(Oid, ResetMode),

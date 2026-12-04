@@ -4,6 +4,8 @@
 
 mod actions;
 mod app;
+mod background;
+mod codemap;
 mod git;
 mod jobs;
 mod platform;

@@ -282,8 +282,11 @@ fn shortcuts_view(ui: &mut Ui) -> FormResult {
             vec![
                 (theme::cmd_shortcut("O"), "Open repository"),
                 (format!("{} / F5", theme::cmd_shortcut("R")), "Refresh repository"),
-                (theme::cmd_shortcut("1"), "Switch to Changes view"),
-                (theme::cmd_shortcut("2"), "Switch to History view"),
+                (theme::cmd_shortcut("K"), "Command palette (views, branches, conflicts…)"),
+                (theme::cmd_shortcut("1"), "Changes view"),
+                (theme::cmd_shortcut("2"), "Commit graph"),
+                (theme::cmd_shortcut("3"), "Review (compare branches)"),
+                (theme::cmd_shortcut("4"), "Code map"),
                 (theme::cmd_shortcut("N"), "New branch"),
                 (theme::cmd_shortcut("D"), "Toggle Unified / Side-by-side diff"),
                 (theme::cmd_shortcut("J"), "Toggle Git output panel"),
@@ -316,6 +319,29 @@ fn shortcuts_view(ui: &mut Ui) -> FormResult {
                 ("PgUp / PgDn".to_owned(), "Jump 15 commits"),
                 ("/".to_owned(), "Focus commit search"),
                 ("Esc".to_owned(), "Clear or leave search"),
+            ],
+        ),
+        (
+            "Merge tool",
+            vec![
+                ("n / p".to_owned(), "Next / previous conflict"),
+                ("1 / 2".to_owned(), "Toggle taking A (current) / B (incoming)"),
+                (theme::cmd_shortcut("S"), "Save output and mark resolved"),
+            ],
+        ),
+        (
+            "Review view",
+            vec![
+                ("↑ / ↓  or  k / j".to_owned(), "Previous / next file"),
+                ("v".to_owned(), "Mark viewed and jump to the next unviewed file"),
+            ],
+        ),
+        (
+            "Code map",
+            vec![
+                ("Drag / scroll".to_owned(), "Pan"),
+                (format!("Pinch or {}+scroll", if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" }), "Zoom"),
+                ("Click".to_owned(), "Select a file and highlight its imports"),
             ],
         ),
         (

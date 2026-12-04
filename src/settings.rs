@@ -23,6 +23,8 @@ pub struct Settings {
     pub pull_with_rebase: bool,
     pub history_all_branches: bool,
     pub show_output_panel: bool,
+    /// Predict merge conflicts with the upstream and default branch.
+    pub detect_conflicts: bool,
 }
 
 impl Default for Settings {
@@ -35,6 +37,7 @@ impl Default for Settings {
             pull_with_rebase: false,
             history_all_branches: true,
             show_output_panel: false,
+            detect_conflicts: true,
         }
     }
 }

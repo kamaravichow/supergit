@@ -1,11 +1,20 @@
 //! The open repository plus everything read from it, cached for drawing.
 
+mod code_map;
+mod merge;
+mod review;
+
+pub use code_map::CodeMapState;
+pub use merge::{MergeSession, Origin};
+pub use review::ReviewState;
+
 use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::Result;
 use git2::Oid;
 
+use crate::git::conflict_check::{ConflictCheck, MergeTarget};
 use crate::git::graph::{self, GraphRow};
 use crate::git::stats::StatsCache;
 use crate::git::*;
@@ -105,6 +114,12 @@ pub struct RepoState {
     pub message: CommitMessage,
     pub history: HistoryState,
     pub blame: Option<BlameView>,
+    /// Merge tool for the selected conflicted file.
+    pub merge: Option<MergeSession>,
+    /// Conflicts predicted with the branches this one will be merged into.
+    pub conflict_check: ConflictCheck,
+    pub review: ReviewState,
+    pub code_map: CodeMapState,
 }
 
 impl RepoState {
@@ -132,6 +147,10 @@ impl RepoState {
             message: CommitMessage::default(),
             history: HistoryState { limit: HISTORY_PAGE, ..Default::default() },
             blame: None,
+            merge: None,
+            conflict_check: ConflictCheck::default(),
+            review: ReviewState::default(),
+            code_map: CodeMapState::default(),
         };
         state.refresh(all_refs)?;
         if let Some(prepared) = state.repo.prepared_message() {
@@ -191,6 +210,7 @@ impl RepoState {
     }
 
     pub fn reload_working_diff(&mut self) {
+        self.reload_merge_session();
         self.working_diff = match &self.selection {
             Some(ChangeSelection::Working(area, path)) => {
                 self.repo.working_file_diff(path, *area).ok()
@@ -198,6 +218,62 @@ impl RepoState {
             Some(ChangeSelection::Conflict(path)) => self.repo.conflict_view(path).ok(),
             None => None,
         };
+    }
+
+    /// Opens the merge tool for a newly selected conflict. Choices made for
+    /// the same file survive refreshes.
+    fn reload_merge_session(&mut self) {
+        let Some(ChangeSelection::Conflict(path)) = &self.selection else {
+            self.merge = None;
+            return;
+        };
+        if self.merge.as_ref().is_some_and(|m| &m.path == path) {
+            return;
+        }
+        self.merge = MergeSession::load(self.repo.workdir(), path).ok().flatten();
+    }
+
+    /// Writes the merge tool's output to the file and stages it.
+    pub fn save_merge(&mut self) -> Result<String> {
+        let Some(session) = self.merge.as_ref() else { anyhow::bail!("No conflict is open") };
+        let path = session.path.clone();
+        std::fs::write(self.repo.workdir().join(&path), session.output_text())?;
+        self.repo.stage_path(&path)?;
+        self.merge = None;
+        Ok(path)
+    }
+
+    // ------------------------------------------------------------------------
+    // Conflict prediction
+
+    /// Checks (in the background) whether the current branch would conflict
+    /// with its upstream or the default branch.
+    pub fn request_conflict_check(&mut self, enabled: bool) {
+        let (Some(branch), Some(head)) = (self.head.branch.clone(), self.head.commit) else {
+            self.conflict_check.clear();
+            return;
+        };
+        if !enabled || self.operation != RepoOperation::None {
+            self.conflict_check.clear();
+            return;
+        }
+        let targets = self.merge_targets(&branch);
+        self.conflict_check.request(self.repo.git_dir(), head, &branch, targets);
+    }
+
+    fn merge_targets(&self, branch: &str) -> Vec<MergeTarget> {
+        let upstream = self.current_branch().and_then(|b| b.upstream.clone());
+        let mut names: Vec<String> = upstream.iter().cloned().collect();
+        if let Some(default) = self.repo.default_branch() {
+            let is_self = default == branch || Some(&default) == upstream.as_ref();
+            if !is_self {
+                names.push(default);
+            }
+        }
+        names
+            .into_iter()
+            .filter_map(|name| self.repo.resolve_commit(&name).ok().map(|id| MergeTarget { name, id }))
+            .collect()
     }
 
     /// Drops the selection when the file left its list; if it moved between

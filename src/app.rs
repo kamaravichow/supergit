@@ -16,7 +16,8 @@ use crate::settings::{DiffMode, Settings};
 use crate::state::{BlameView, ChangeSelection, RepoState};
 use crate::ui::dialogs::{self, Dialog, DialogOutcome};
 use crate::ui::toolbar::{self, StatusMessage};
-use crate::ui::{blame, changes, history, sidebar, theme, welcome};
+use crate::ui::command_palette::{self, Palette, PaletteOutcome};
+use crate::ui::{blame, changes, code_map, history, nav_rail, review, sidebar, theme, welcome};
 
 const MAX_LOG_ENTRIES: usize = 500;
 
@@ -37,6 +38,7 @@ pub struct SuperGitApp {
     status_message: Option<StatusMessage>,
     applied_dark_mode: bool,
     window_was_focused: bool,
+    palette: Option<Palette>,
 }
 
 impl SuperGitApp {
@@ -56,6 +58,7 @@ impl SuperGitApp {
             log: Vec::new(),
             status_message: None,
             window_was_focused: true,
+            palette: None,
         };
         let startup_repo = initial_path.or_else(|| app.settings.last_repository.clone());
         if let Some(path) = startup_repo.filter(|p| p.exists()) {
@@ -89,8 +92,9 @@ impl SuperGitApp {
                 .show(ui, |ui| self.draw_output(ui));
         }
 
-        let allow_keyboard =
-            self.dialog.is_none() && self.repo.as_ref().is_none_or(|s| s.blame.is_none());
+        let allow_keyboard = self.dialog.is_none()
+            && self.palette.is_none()
+            && self.repo.as_ref().is_none_or(|s| s.blame.is_none());
 
         let Some(state) = self.repo.as_mut() else {
             egui::CentralPanel::default().show(ui, |ui| {
@@ -101,16 +105,24 @@ impl SuperGitApp {
 
         egui::Panel::top("main-toolbar").show(ui, |ui| {
             ui.add_space(4.0);
-            toolbar::main_toolbar(ui, state, self.view, self.jobs.is_busy(), actions);
+            toolbar::main_toolbar(ui, state, self.jobs.is_busy(), actions);
             ui.add_space(2.0);
             toolbar::operation_banner(ui, state, actions);
         });
 
-        egui::Panel::left("sidebar")
-            .resizable(true)
-            .default_size(240.0)
-            .size_range(180.0..=420.0)
-            .show(ui, |ui| sidebar::show(ui, state, actions));
+        egui::Panel::left("nav-rail")
+            .resizable(false)
+            .exact_size(nav_rail::WIDTH)
+            .show(ui, |ui| nav_rail::show(ui, state, self.view, actions));
+
+        // Review and Code Map bring their own side panels; give them the room.
+        if matches!(self.view, View::Changes | View::History) {
+            egui::Panel::left("sidebar")
+                .resizable(true)
+                .default_size(240.0)
+                .size_range(180.0..=420.0)
+                .show(ui, |ui| sidebar::show(ui, state, actions));
+        }
 
         egui::CentralPanel::default().show(ui, |ui| match self.view {
             View::Changes => changes::show(ui, state, self.settings.diff_mode, allow_keyboard, actions),
@@ -122,6 +134,8 @@ impl SuperGitApp {
                 allow_keyboard,
                 actions,
             ),
+            View::Review => review::show(ui, state, self.settings.diff_mode, allow_keyboard, actions),
+            View::Map => code_map::show(ui, state, actions),
         });
     }
 
@@ -159,6 +173,17 @@ impl SuperGitApp {
                 }
             }
         }
+        if let Some(palette) = self.palette.as_mut() {
+            let commands = command_palette::commands(self.repo.as_ref(), &self.settings.recent_repositories);
+            match command_palette::show(ctx, palette, &commands) {
+                PaletteOutcome::Open => {}
+                PaletteOutcome::Closed => self.palette = None,
+                PaletteOutcome::Run(run) => {
+                    self.palette = None;
+                    actions.extend(run);
+                }
+            }
+        }
         if let Some(state) = self.repo.as_mut()
             && let Some(view) = &state.blame
             && !blame::show(ctx, view, actions)
@@ -168,7 +193,7 @@ impl SuperGitApp {
     }
 
     fn collect_shortcuts(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        if self.dialog.is_some() {
+        if self.dialog.is_some() || self.palette.is_some() {
             return;
         }
         let typing = ctx.egui_wants_keyboard_input();
@@ -194,11 +219,14 @@ impl SuperGitApp {
             {
                 actions.push(Action::Refresh);
             }
-            if input.consume_key(Modifiers::COMMAND, Key::Num1) {
-                actions.push(Action::SetView(View::Changes));
+            if input.consume_key(Modifiers::COMMAND, Key::K) {
+                actions.push(Action::OpenCommandPalette);
             }
-            if input.consume_key(Modifiers::COMMAND, Key::Num2) {
-                actions.push(Action::SetView(View::History));
+            let view_keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4];
+            for (view, key) in View::ALL.into_iter().zip(view_keys) {
+                if has_repo && input.consume_key(Modifiers::COMMAND, key) {
+                    actions.push(Action::SetView(view));
+                }
             }
             if input.consume_key(Modifiers::COMMAND, Key::D) {
                 toggle_diff_mode = true;
@@ -316,6 +344,9 @@ impl SuperGitApp {
         self.log(format!("Opened {}", workdir.display()), false);
         self.repo = Some(state);
         self.view = View::Changes;
+        if let Some(state) = self.repo.as_mut() {
+            state.request_conflict_check(self.settings.detect_conflicts);
+        }
         self.status_message = None;
     }
 
@@ -327,9 +358,10 @@ impl SuperGitApp {
 
     fn refresh(&mut self) {
         let all_refs = self.settings.history_all_branches;
-        if let Some(state) = self.repo.as_mut()
-            && let Err(error) = state.refresh(all_refs)
-        {
+        let Some(state) = self.repo.as_mut() else { return };
+        let result = state.refresh(all_refs);
+        state.request_conflict_check(self.settings.detect_conflicts);
+        if let Err(error) = result {
             self.report_error("Refresh failed", error);
         }
     }
@@ -408,6 +440,17 @@ impl SuperGitApp {
             Action::Refresh => self.refresh(),
             Action::SetView(view) => self.view = view,
             Action::ShowDialog(dialog) => self.open_dialog(dialog),
+            Action::OpenCommandPalette => self.palette = Some(Palette::new()),
+            Action::ToggleDarkMode => self.settings.dark_mode = !self.settings.dark_mode,
+            Action::SetConflictDetection(enabled) => {
+                self.settings.detect_conflicts = enabled;
+                if let Some(state) = self.repo.as_mut() {
+                    state.request_conflict_check(enabled);
+                }
+                if !enabled {
+                    self.notify("Conflict detection turned off (View menu to turn it back on)");
+                }
+            }
             Action::CopyText(text) => ctx.copy_text(text),
             Action::Clone { url, destination } => self.start_clone(ctx, &url, destination),
             other => {
@@ -459,6 +502,7 @@ impl SuperGitApp {
             Action::MarkResolved(path) => {
                 self.run_local(&format!("Mark {path} resolved"), |s| s.repo.stage_path(&path))
             }
+            Action::SaveMergeResolution => self.save_merge_resolution(),
             Action::Commit { amend } => self.commit(amend),
 
             // Branches ----------------------------------------------------------
@@ -515,6 +559,10 @@ impl SuperGitApp {
                 }
             }
             Action::SelectCommitFile(index) => self.with_state(|s| s.history.selected_file = index),
+            Action::Compare { base, head } => {
+                self.view = View::Review;
+                self.with_state(|s| s.review.set_branches(&s.repo, base, head));
+            }
             Action::LoadMoreHistory => {
                 let all_refs = self.settings.history_all_branches;
                 let result = self.repo.as_mut().map(|s| s.load_more_history(all_refs));
@@ -590,6 +638,23 @@ impl SuperGitApp {
         let target = relative.map(|r| root.join(r)).unwrap_or(root);
         if let Err(error) = open(&target) {
             self.report_error("Could not open", error);
+        }
+    }
+
+    /// Saves the merge tool's output, then moves on to the next conflict.
+    fn save_merge_resolution(&mut self) {
+        let Some(state) = self.repo.as_mut() else { return };
+        match state.save_merge() {
+            Ok(path) => {
+                self.notify(format!("Resolved {path}"));
+                self.refresh();
+                if let Some(state) = self.repo.as_mut()
+                    && let Some(next) = state.status.conflicted.first().map(|c| c.path.clone())
+                {
+                    state.select_change(ChangeSelection::Conflict(next));
+                }
+            }
+            Err(error) => self.report_error("Could not save the resolution", error),
         }
     }
 
@@ -703,6 +768,12 @@ impl eframe::App for SuperGitApp {
         if self.settings.dark_mode != self.applied_dark_mode {
             theme::apply(ctx, self.settings.dark_mode);
             self.applied_dark_mode = self.settings.dark_mode;
+        }
+        if let Some(state) = self.repo.as_mut() {
+            state.conflict_check.poll();
+            if state.conflict_check.is_running() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(150));
+            }
         }
         // Keep the spinner animating while background work runs.
         if self.jobs.is_busy() {

@@ -4,6 +4,11 @@ A fast desktop Git client written in Rust, built with [egui](https://github.com/
 
 ## Features
 
+**Navigation**
+- Icon rail for the four views (Changes, Commit Graph, Review, Code Map) with change/conflict badges
+- Command palette (⌘/Ctrl + K): fuzzy search across views, git commands, branches, tags, conflicts and recent repositories
+- Toolbar with Fetch, Pull, Push, Branch, Stash, Pop and Terminal
+
 **Repositories**
 - Open any folder (or a subfolder of a repository); offers to `git init` plain folders
 - Create new repositories, clone from a URL
@@ -30,10 +35,21 @@ A fast desktop Git client written in Rust, built with [egui](https://github.com/
 - Check out a commit, create a branch or tag on it, cherry-pick, revert, reset (soft/mixed/hard)
 - Blame for any tracked file
 
+**Review**
+- Compare any two branches like a pull request: files changed since the merge base and the commits involved
+- Changed files as a folder tree with +/− counts; mark files as viewed and track progress
+
+**Code map**
+- Every tracked file grouped by folder, with arrows for imports (Rust, JS/TS, Python, C/C++)
+- Pan and zoom, fold folders, filter by category, search
+- Select a file to see what it imports, what imports it, and when it last changed
+
 **Branches, remotes, tags, stashes**
 - Create, rename, delete and check out branches; ahead/behind counts against the upstream
 - Check out remote branches as tracking branches; delete remote branches
 - Merge and rebase, with a banner to continue or abort and Ours/Theirs conflict resolution
+- **Conflict prediction**: the current branch is merged in memory with its upstream and the default branch in the background; a warning in the toolbar lists the files that would conflict and offers rebase, merge or review
+- **Merge tool**: conflicted files open in an A (current) / B (incoming) view with a checkbox per conflict, a live Output pane, conflict navigation and hand editing; saving writes and stages the file
 - Fetch (all remotes, prune), pull (merge or rebase), push, publish new branches, force push with lease
 - Add and remove remotes
 - Lightweight and annotated tags, push tags
@@ -59,7 +75,10 @@ The binary is at `target/release/supergit`.
 | --- | --- |
 | ⌘/Ctrl + O | Open repository |
 | F5 or ⌘/Ctrl + R | Refresh |
-| ⌘/Ctrl + 1 / 2 | Changes / History view |
+| ⌘/Ctrl + K | Command palette |
+| ⌘/Ctrl + 1 / 2 / 3 / 4 | Changes / Commit Graph / Review / Code Map |
+| n / p, 1 / 2, ⌘/Ctrl + S | Merge tool: next/previous conflict, take A/B, save |
+| v | Review: mark file viewed and jump to the next one |
 | ⌘/Ctrl + Enter | Commit |
 | Double-click a file | Stage / unstage it |
 | Double-click a branch | Check it out |
@@ -73,7 +92,9 @@ src/
   main.rs          window setup and startup path
   app.rs           layout, shortcuts, background jobs; applies every Action
   actions.rs       Action enum: everything the UI can request
-  state.rs         open repository plus cached status, branches and history
+  background.rs    one-off results computed on a worker thread
+  state/           open repository plus cached status, branches and history;
+                   merge tool session, review and code map state
   jobs.rs          background runner for git CLI commands
   settings.rs      persisted preferences and recent repositories
   platform.rs      file manager, terminal and default-app hand-offs
@@ -83,11 +104,21 @@ src/
     graph.rs       commit graph lane layout
     cli.rs         operations run through the git executable
     models.rs      plain data types shared with the UI
+    conflicts.rs   conflict marker parsing and resolution output
+    conflict_check.rs  in-memory merge to predict conflicts
+    stats.rs       per-commit change sizes, computed in the background
+  codemap/         tracked files, categories and import resolution
   ui/
     toolbar.rs     menu bar, toolbar, operation banner, status bar
     sidebar.rs     branches, remotes, tags, stashes
     changes.rs     working tree lists and commit box
-    history.rs     graph, commit list and commit details
+    history.rs     commit graph view and commit details
+    commit_graph.rs / activity_minimap.rs  graph table and activity strip
+    merge_tool.rs  A / B / Output conflict resolver
+    review.rs      branch comparison
+    code_map/      map layout and canvas
+    file_tree.rs   collapsible changed-files tree
+    nav_rail.rs, command_palette.rs, conflict_alert.rs  navigation
     diff_view.rs   diff renderer
     dialogs.rs     modal forms
     blame.rs       blame window

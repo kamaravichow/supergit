@@ -11,7 +11,7 @@ use crate::state::RepoState;
 use crate::ui::changes::reveal_label;
 use crate::ui::dialogs::Dialog;
 use crate::ui::icons::{self, Icon};
-use crate::ui::theme;
+use crate::ui::{conflict_alert, theme};
 
 pub fn menu_bar(ui: &mut Ui, state: Option<&RepoState>, settings: &mut Settings, actions: &mut Vec<Action>) {
     egui::MenuBar::new().ui(ui, |ui| {
@@ -78,12 +78,14 @@ fn repository_menu(ui: &mut Ui, state: Option<&RepoState>, recent: &[PathBuf], a
 }
 
 fn view_menu(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
-    if ui.add(egui::Button::new("Changes").shortcut_text(theme::cmd_shortcut("1"))).clicked() {
-        actions.push(Action::SetView(View::Changes));
-        ui.close();
+    for view in View::ALL {
+        if ui.add(egui::Button::new(view.title()).shortcut_text(theme::cmd_shortcut(view.shortcut_digit()))).clicked() {
+            actions.push(Action::SetView(view));
+            ui.close();
+        }
     }
-    if ui.add(egui::Button::new("History").shortcut_text(theme::cmd_shortcut("2"))).clicked() {
-        actions.push(Action::SetView(View::History));
+    if ui.add(egui::Button::new("Command palette…").shortcut_text(theme::cmd_shortcut("K"))).clicked() {
+        actions.push(Action::OpenCommandPalette);
         ui.close();
     }
     ui.separator();
@@ -94,6 +96,7 @@ fn view_menu(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
     ui.checkbox(&mut settings.dark_mode, "Dark theme");
     ui.checkbox(&mut settings.show_output_panel, format!("Show Git output ({})", theme::cmd_shortcut("J")));
     ui.checkbox(&mut settings.pull_with_rebase, "Pull with rebase");
+    ui.checkbox(&mut settings.detect_conflicts, "Detect conflicts with target branch");
     ui.separator();
     if ui.add(egui::Button::new("Keyboard shortcuts…").shortcut_text("?")).clicked() {
         actions.push(Action::ShowDialog(Dialog::Shortcuts));
@@ -150,93 +153,89 @@ fn branch_menu(ui: &mut Ui, state: &RepoState, actions: &mut Vec<Action>) {
     }
 }
 
-pub fn main_toolbar(ui: &mut Ui, state: &RepoState, view: View, busy: bool, actions: &mut Vec<Action>) {
+pub fn main_toolbar(ui: &mut Ui, state: &RepoState, busy: bool, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(state.repo.name()).strong().size(15.0))
-            .on_hover_text(state.repo.workdir().display().to_string());
-        branch_switcher(ui, state, actions);
+        ui.vertical(|ui| {
+            ui.label(RichText::new("repository").small().weak());
+            ui.label(RichText::new(state.repo.name()).strong().size(15.0))
+                .on_hover_text(state.repo.workdir().display().to_string());
+        });
+        ui.add_space(6.0);
+        ui.vertical(|ui| {
+            ui.label(RichText::new("branch").small().weak());
+            branch_switcher(ui, state, actions);
+        });
+        conflict_alert::show(ui, state, actions);
         ui.separator();
 
         let branch = state.current_branch();
         let (ahead, behind) = branch.map(|b| (b.ahead, b.behind)).unwrap_or_default();
         let has_remote = !state.remotes.is_empty();
+        let can_sync = has_remote && !busy;
 
-        if ui
-            .add_enabled_ui(has_remote && !busy, |ui| icons::button(ui, Icon::Fetch, "Fetch"))
-            .inner
+        if icons::tool_button(ui, Icon::Fetch, "Fetch", can_sync)
             .on_hover_text(format!("Fetch all remotes ({})", theme::shift_cmd_shortcut("F")))
             .clicked()
         {
             actions.push(Action::Fetch);
         }
-        let pull_label = if behind > 0 { format!("Pull ({behind})") } else { "Pull".to_owned() };
-        if ui
-            .add_enabled_ui(has_remote && !busy, |ui| icons::button(ui, Icon::Pull, &pull_label))
-            .inner
+        let pull_label = if behind > 0 { format!("Pull ↓{behind}") } else { "Pull".to_owned() };
+        if icons::tool_button(ui, Icon::Pull, &pull_label, can_sync)
             .on_hover_text(format!("Pull from upstream ({})", theme::shift_cmd_shortcut("L")))
             .clicked()
         {
             actions.push(Action::Pull);
         }
-        let push_label = if ahead > 0 { format!("Push ({ahead})") } else { "Push".to_owned() };
+        let push_label = if ahead > 0 { format!("Push ↑{ahead}") } else { "Push".to_owned() };
         let push_tip = if branch.is_some_and(|b| b.upstream.is_none()) {
             format!("Publish this branch and set its upstream ({})", theme::shift_cmd_shortcut("P"))
         } else {
             format!("Push to the upstream branch ({})", theme::shift_cmd_shortcut("P"))
         };
-        if ui
-            .add_enabled_ui(has_remote && !busy && state.head.branch.is_some(), |ui| {
-                icons::button(ui, Icon::Push, &push_label)
-            })
-            .inner
+        if icons::tool_button(ui, Icon::Push, &push_label, can_sync && state.head.branch.is_some())
             .on_hover_text(push_tip)
             .clicked()
         {
             actions.push(Action::Push { force: false });
         }
-        ui.separator();
-        if ui
-            .add_enabled_ui(!state.status.is_clean(), |ui| icons::button(ui, Icon::Stash, "Stash"))
-            .inner
+        if icons::tool_button(ui, Icon::Branch, "Branch", true)
+            .on_hover_text(format!("New branch ({})", theme::cmd_shortcut("N")))
+            .clicked()
+        {
+            actions.push(Action::ShowDialog(Dialog::CreateBranch {
+                name: String::new(),
+                start: None,
+                start_label: state.head.label(),
+                checkout: true,
+            }));
+        }
+        if icons::tool_button(ui, Icon::Stash, "Stash", !state.status.is_clean())
             .on_hover_text(format!("Stash changes ({})", theme::shift_cmd_shortcut("S")))
             .clicked()
         {
             actions.push(Action::ShowDialog(Dialog::Stash { message: String::new(), include_untracked: true }));
         }
-        if ui
-            .add_enabled_ui(!state.stashes.is_empty(), |ui| icons::button(ui, Icon::StashPop, "Pop"))
-            .inner
+        if icons::tool_button(ui, Icon::StashPop, "Pop", !state.stashes.is_empty())
             .on_hover_text("Apply and drop the latest stash")
             .clicked()
         {
             actions.push(Action::StashPop(0));
         }
+        ui.separator();
+        if icons::tool_button(ui, Icon::Terminal, "Terminal", true).on_hover_text("Open in terminal").clicked() {
+            actions.push(Action::OpenTerminal);
+        }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if icons::icon_button(ui, Icon::Keyboard).on_hover_text("Keyboard shortcuts (?)").clicked() {
-                actions.push(Action::ShowDialog(Dialog::Shortcuts));
-            }
             if icons::icon_button(ui, Icon::Refresh)
                 .on_hover_text(format!("Refresh ({} / F5)", theme::cmd_shortcut("R")))
                 .clicked()
             {
                 actions.push(Action::Refresh);
             }
-            let change_count = state.status.unstaged.len() + state.status.staged.len() + state.status.conflicted.len();
-            if ui
-                .selectable_label(view == View::History, "History")
-                .on_hover_text(theme::cmd_shortcut("2"))
-                .clicked()
-            {
-                actions.push(Action::SetView(View::History));
-            }
-            let changes_label = if change_count > 0 { format!("Changes ({change_count})") } else { "Changes".to_owned() };
-            if ui
-                .selectable_label(view == View::Changes, changes_label)
-                .on_hover_text(theme::cmd_shortcut("1"))
-                .clicked()
-            {
-                actions.push(Action::SetView(View::Changes));
+            let palette = icons::button(ui, Icon::Search, &format!("Search commands  {}", theme::cmd_shortcut("K")));
+            if palette.on_hover_text("Jump to any view, branch, conflict or command").clicked() {
+                actions.push(Action::OpenCommandPalette);
             }
         });
     });

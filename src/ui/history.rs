@@ -4,12 +4,13 @@
 use egui::{Key, Modifiers, RichText, ScrollArea, TextEdit, Ui};
 
 use crate::actions::Action;
-use crate::git::{CommitInfo, short_oid};
+use crate::git::{CommitInfo, FileDiff, short_oid};
 use crate::settings::DiffMode;
 use crate::state::RepoState;
 use crate::ui::dialogs::Dialog;
 use crate::ui::diff_view::{self, HunkControls};
 use crate::ui::icons::{self, Icon};
+use crate::ui::file_tree::FileTree;
 use crate::ui::{commit_graph, theme};
 
 pub fn show(
@@ -243,19 +244,12 @@ fn commit_details(ui: &mut Ui, state: &RepoState, diff_mode: DiffMode, actions: 
                 commit_header(ui, commit, actions);
                 ui.separator();
                 ui.label(RichText::new(format!("{} files changed", state.history.files.len())).strong());
-                for (i, file) in state.history.files.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        let color = theme::change_kind_color(file.kind, ui.visuals());
-                        ui.label(RichText::new(file.kind.letter()).monospace().strong().color(color));
-                        let selected = i == state.history.selected_file;
-                        let response = ui.add(egui::Button::selectable(selected, &file.path).truncate());
-                        if response.clicked() {
-                            actions.push(Action::SelectCommitFile(i));
-                        }
-                        response.context_menu(|ui| {
-                            crate::ui::changes::file_menu_items(ui, &file.path, true, actions);
-                        });
-                    });
+                let mut menu = |ui: &mut Ui, file: &FileDiff| crate::ui::changes::file_menu_items(ui, &file.path, true, actions);
+                let tree = FileTree::new("commit-files", &state.history.files)
+                    .selected(state.history.selected_file)
+                    .show(ui, &mut menu);
+                if let Some(index) = tree.clicked {
+                    actions.push(Action::SelectCommitFile(index));
                 }
             });
         });

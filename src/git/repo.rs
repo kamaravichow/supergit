@@ -17,6 +17,16 @@ use git2::{
 use super::diff::{FileDiff, Hunk, HunkId, LineKind, DiffLine, collect_file_diffs};
 use super::models::*;
 
+/// Most commits listed when comparing two branches.
+const COMPARE_COMMIT_LIMIT: usize = 500;
+
+/// The difference between two branches, as a pull request would show it.
+#[derive(Debug, Clone, Default)]
+pub struct Comparison {
+    pub files: Vec<FileDiff>,
+    pub commits: Vec<CommitInfo>,
+}
+
 pub struct GitRepo {
     repo: Repository,
     workdir: PathBuf,
@@ -506,6 +516,51 @@ impl GitRepo {
         let mut branch = self.repo.find_branch(branch, BranchType::Local)?;
         branch.set_upstream(upstream)?;
         Ok(())
+    }
+
+    /// The branch work is usually merged into: the remote's `HEAD` branch
+    /// (e.g. `origin/main`), else the first of `main`/`master` that exists.
+    pub fn default_branch(&self) -> Option<String> {
+        for remote in ["origin", "upstream"] {
+            if let Ok(reference) = self.repo.find_reference(&format!("refs/remotes/{remote}/HEAD"))
+                && let Ok(resolved) = reference.resolve()
+                && let Ok(name) = resolved.shorthand()
+            {
+                return Some(name.to_owned());
+            }
+        }
+        ["origin/main", "origin/master", "main", "master"]
+            .into_iter()
+            .find(|name| self.repo.revparse_single(name).is_ok())
+            .map(str::to_owned)
+    }
+
+    /// Commit a branch, tag or revision name points at.
+    pub fn resolve_commit(&self, name: &str) -> Result<Oid> {
+        let object = self.repo.revparse_single(name).with_context(|| format!("Unknown revision '{name}'"))?;
+        Ok(object.peel_to_commit()?.id())
+    }
+
+    /// What `head` would bring into `base`, like a pull request: the files
+    /// changed since their merge base, and the commits on `head` only.
+    pub fn compare(&self, base: &str, head: &str) -> Result<Comparison> {
+        let base_id = self.resolve_commit(base)?;
+        let head_id = self.resolve_commit(head)?;
+        let merge_base = self.repo.merge_base(base_id, head_id).ok();
+        let old_tree = merge_base.map(|id| self.repo.find_commit(id)?.tree()).transpose()?;
+        let new_tree = self.repo.find_commit(head_id)?.tree()?;
+        let mut diff = self.repo.diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), Some(&mut DiffOptions::new()))?;
+        diff.find_similar(Some(DiffFindOptions::new().renames(true)))?;
+
+        let mut walk = self.repo.revwalk()?;
+        walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
+        walk.push(head_id)?;
+        walk.hide(base_id)?;
+        let commits = walk
+            .take(COMPARE_COMMIT_LIMIT)
+            .map(|id| Ok(commit_info(&self.repo.find_commit(id?)?)))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Comparison { files: collect_file_diffs(&diff)?, commits })
     }
 
     // ----------------------------------------------------------------------------

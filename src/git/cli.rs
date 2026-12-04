@@ -124,3 +124,13 @@ pub fn checkout_side(repo: &Path, path: &str, ours: bool) -> GitCommand {
     let side = if ours { "--ours" } else { "--theirs" };
     GitCommand::new(repo, &["checkout", side, "--", path])
 }
+
+/// Last commit touching `path`: `<unix time>\t<author>\t<summary>`.
+pub fn last_commit_for(repo: &Path, path: &str) -> GitCommand {
+    GitCommand::new(repo, &["log", "-1", "--format=%ct%x09%an%x09%s", "--", path])
+}
+
+/// Times of commits that added `path` (oldest last).
+pub fn creation_times_for(repo: &Path, path: &str) -> GitCommand {
+    GitCommand::new(repo, &["log", "--diff-filter=A", "--format=%ct", "--", path])
+}

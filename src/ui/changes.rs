@@ -10,7 +10,7 @@ use crate::state::{ChangeSelection, RepoState};
 use crate::ui::dialogs::Dialog;
 use crate::ui::diff_view::{self, HunkControls};
 use crate::ui::icons::{self, Icon};
-use crate::ui::theme;
+use crate::ui::{merge_tool, theme};
 
 pub fn commit_summary_id() -> egui::Id {
     egui::Id::unique("commit-summary-input")
@@ -44,6 +44,12 @@ pub fn show(
             });
             state.scroll_to_selection = false;
         });
+
+    let in_merge_tool = matches!(state.selection, Some(ChangeSelection::Conflict(_))) && state.merge.is_some();
+    if in_merge_tool {
+        egui::CentralPanel::default().show(ui, |ui| merge_tool::show(ui, state, allow_keyboard, actions));
+        return;
+    }
 
     egui::CentralPanel::default().show(ui, |ui| match (&state.selection, &state.working_diff) {
         (Some(selection), Some(diff)) => {
