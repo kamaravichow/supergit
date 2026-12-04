@@ -63,6 +63,11 @@ impl GitRepo {
         Ok(Self { repo, workdir })
     }
 
+    /// The `.git` directory, for opening a second handle on another thread.
+    pub fn git_dir(&self) -> &Path {
+        self.repo.path()
+    }
+
     pub fn workdir(&self) -> &Path {
         &self.workdir
     }

@@ -28,6 +28,7 @@ pub enum Icon {
     Warning,
     Close,
     Keyboard,
+    File,
 }
 
 /// Paints `icon` fitted inside `rect` with `color`.
@@ -171,6 +172,14 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 painter.circle_filled(pt(x, 0.44), side * 0.045, color);
             }
             painter.line_segment([pt(0.32, 0.62), pt(0.68, 0.62)], stroke);
+        }
+        Icon::File => {
+            // Page with a folded top-right corner
+            painter.add(Shape::closed_line(
+                vec![pt(0.22, 0.12), pt(0.58, 0.12), pt(0.80, 0.34), pt(0.80, 0.88), pt(0.22, 0.88)],
+                stroke,
+            ));
+            painter.add(Shape::line(vec![pt(0.58, 0.12), pt(0.58, 0.34), pt(0.80, 0.34)], stroke));
         }
     }
 }

@@ -1,5 +1,7 @@
+pub mod activity_minimap;
 pub mod blame;
 pub mod changes;
+pub mod commit_graph;
 pub mod dialogs;
 pub mod diff_view;
 pub mod history;

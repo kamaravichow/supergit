@@ -7,6 +7,7 @@ use anyhow::Result;
 use git2::Oid;
 
 use crate::git::graph::{self, GraphRow};
+use crate::git::stats::StatsCache;
 use crate::git::*;
 
 pub const HISTORY_PAGE: usize = 1000;
@@ -47,6 +48,10 @@ pub struct HistoryState {
     pub commits: Vec<CommitInfo>,
     pub graph: Vec<GraphRow>,
     pub labels: HashMap<Oid, Vec<RefLabel>>,
+    /// Lines and files changed per commit, filled in the background.
+    pub stats: StatsCache,
+    /// Rows (positions in `visible_indices`) shown in the list last frame.
+    pub viewport: std::ops::Range<usize>,
     pub limit: usize,
     pub search: String,
     pub selected: Option<CommitInfo>,
@@ -232,6 +237,8 @@ impl RepoState {
         self.history.commits = self.repo.commits(self.history.limit, all_refs)?;
         self.history.graph = graph::layout(&self.history.commits);
         self.history.labels = self.repo.ref_labels()?;
+        let ids = self.history.commits.iter().map(|c| c.id);
+        self.history.stats.request(self.repo.git_dir().to_path_buf(), ids);
         if let Some(selected) = self.history.selected.as_ref().map(|c| c.id) {
             // Keep showing the commit if it still exists (it may be a stash).
             if self.repo.commit_info(selected).is_err() {

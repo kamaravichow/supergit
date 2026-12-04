@@ -76,19 +76,38 @@ pub fn ref_label_color(kind: RefLabelKind) -> Color32 {
     }
 }
 
-const LANE_COLORS: [Color32; 8] = [
-    Color32::from_rgb(80, 160, 240),
-    Color32::from_rgb(240, 120, 80),
-    Color32::from_rgb(110, 200, 110),
-    Color32::from_rgb(200, 110, 220),
-    Color32::from_rgb(240, 200, 70),
-    Color32::from_rgb(70, 200, 200),
-    Color32::from_rgb(240, 100, 150),
-    Color32::from_rgb(160, 160, 240),
+/// Lane palette for the commit graph, tuned to read well on both themes.
+const LANE_COLORS: [Color32; 10] = [
+    Color32::from_rgb(21, 160, 191),
+    Color32::from_rgb(56, 132, 247),
+    Color32::from_rgb(162, 60, 214),
+    Color32::from_rgb(214, 48, 196),
+    Color32::from_rgb(230, 40, 125),
+    Color32::from_rgb(222, 52, 52),
+    Color32::from_rgb(242, 107, 56),
+    Color32::from_rgb(236, 196, 52),
+    Color32::from_rgb(123, 200, 64),
+    Color32::from_rgb(46, 196, 150),
 ];
 
 pub fn lane_color(lane: usize) -> Color32 {
     LANE_COLORS[lane % LANE_COLORS.len()]
+}
+
+/// A stable, muted colour for an author's avatar, derived from their email.
+pub fn avatar_color(key: &str) -> Color32 {
+    let hue = (fnv1a(key.to_lowercase().as_bytes()) % 360) as f32 / 360.0;
+    egui::ecolor::Hsva::new(hue, 0.45, 0.62, 1.0).into()
+}
+
+/// Scales a colour's brightness by `factor` (0 = black, 1 = unchanged).
+pub fn darken(color: Color32, factor: f32) -> Color32 {
+    let scale = |c: u8| (c as f32 * factor).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(scale(color.r()), scale(color.g()), scale(color.b()))
+}
+
+fn fnv1a(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(0x811c_9dc5_u32, |hash, &b| (hash ^ b as u32).wrapping_mul(0x0100_0193))
 }
 
 pub fn mono(size: f32) -> FontId {

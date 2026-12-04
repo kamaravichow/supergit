@@ -93,6 +93,14 @@ pub struct CommitInfo {
     pub parents: Vec<Oid>,
 }
 
+/// Size of a commit's change against its first parent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CommitStats {
+    pub files: usize,
+    pub insertions: usize,
+    pub deletions: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct BranchInfo {
     /// Short name, e.g. `main` or `origin/main`.
