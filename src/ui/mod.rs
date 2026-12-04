@@ -1,0 +1,9 @@
+pub mod blame;
+pub mod changes;
+pub mod dialogs;
+pub mod diff_view;
+pub mod history;
+pub mod sidebar;
+pub mod theme;
+pub mod toolbar;
+pub mod welcome;
