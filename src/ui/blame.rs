@@ -12,6 +12,9 @@ const META_WIDTH: f32 = 300.0;
 
 /// Draws the blame window; returns `false` once the user closes it.
 pub fn show(ctx: &egui::Context, blame: &BlameView, actions: &mut Vec<Action>) -> bool {
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        return false;
+    }
     let mut open = true;
     egui::Window::new(RichText::new(format!("Blame — {}", blame.path)).strong())
         .id(egui::Id::unique("blame-window"))

@@ -10,6 +10,8 @@ use crate::settings::{DiffMode, Settings};
 use crate::state::RepoState;
 use crate::ui::changes::reveal_label;
 use crate::ui::dialogs::Dialog;
+use crate::ui::icons::{self, Icon};
+use crate::ui::theme;
 
 pub fn menu_bar(ui: &mut Ui, state: Option<&RepoState>, settings: &mut Settings, actions: &mut Vec<Action>) {
     egui::MenuBar::new().ui(ui, |ui| {
@@ -22,7 +24,7 @@ pub fn menu_bar(ui: &mut Ui, state: Option<&RepoState>, settings: &mut Settings,
 }
 
 fn repository_menu(ui: &mut Ui, state: Option<&RepoState>, recent: &[PathBuf], actions: &mut Vec<Action>) {
-    if ui.button("Open repository…    ⌘O").clicked() {
+    if ui.add(egui::Button::new("Open repository…").shortcut_text(theme::cmd_shortcut("O"))).clicked() {
         actions.push(Action::PickRepositoryFolder);
         ui.close();
     }
@@ -64,7 +66,7 @@ fn repository_menu(ui: &mut Ui, state: Option<&RepoState>, recent: &[PathBuf], a
         actions.push(Action::ShowDialog(Dialog::AddRemote { name: String::new(), url: String::new() }));
         ui.close();
     }
-    if ui.button("Refresh    F5").clicked() {
+    if ui.add(egui::Button::new("Refresh").shortcut_text(theme::cmd_shortcut("R"))).clicked() {
         actions.push(Action::Refresh);
         ui.close();
     }
@@ -76,26 +78,31 @@ fn repository_menu(ui: &mut Ui, state: Option<&RepoState>, recent: &[PathBuf], a
 }
 
 fn view_menu(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
-    if ui.button("Changes    ⌘1").clicked() {
+    if ui.add(egui::Button::new("Changes").shortcut_text(theme::cmd_shortcut("1"))).clicked() {
         actions.push(Action::SetView(View::Changes));
         ui.close();
     }
-    if ui.button("History    ⌘2").clicked() {
+    if ui.add(egui::Button::new("History").shortcut_text(theme::cmd_shortcut("2"))).clicked() {
         actions.push(Action::SetView(View::History));
         ui.close();
     }
     ui.separator();
-    ui.label(RichText::new("Diff layout").weak());
+    ui.label(RichText::new(format!("Diff layout ({})", theme::cmd_shortcut("D"))).weak());
     ui.radio_value(&mut settings.diff_mode, DiffMode::Unified, "Unified");
     ui.radio_value(&mut settings.diff_mode, DiffMode::SideBySide, "Side by side");
     ui.separator();
     ui.checkbox(&mut settings.dark_mode, "Dark theme");
-    ui.checkbox(&mut settings.show_output_panel, "Show Git output");
+    ui.checkbox(&mut settings.show_output_panel, format!("Show Git output ({})", theme::cmd_shortcut("J")));
     ui.checkbox(&mut settings.pull_with_rebase, "Pull with rebase");
+    ui.separator();
+    if ui.add(egui::Button::new("Keyboard shortcuts…").shortcut_text("?")).clicked() {
+        actions.push(Action::ShowDialog(Dialog::Shortcuts));
+        ui.close();
+    }
 }
 
 fn branch_menu(ui: &mut Ui, state: &RepoState, actions: &mut Vec<Action>) {
-    if ui.button("New branch…").clicked() {
+    if ui.add(egui::Button::new("New branch…").shortcut_text(theme::cmd_shortcut("N"))).clicked() {
         actions.push(Action::ShowDialog(Dialog::CreateBranch {
             name: String::new(),
             start: None,
@@ -111,15 +118,15 @@ fn branch_menu(ui: &mut Ui, state: &RepoState, actions: &mut Vec<Action>) {
         ui.close();
     }
     ui.separator();
-    if ui.button("Fetch").clicked() {
+    if ui.add(egui::Button::new("Fetch").shortcut_text(theme::shift_cmd_shortcut("F"))).clicked() {
         actions.push(Action::Fetch);
         ui.close();
     }
-    if ui.button("Pull").clicked() {
+    if ui.add(egui::Button::new("Pull").shortcut_text(theme::shift_cmd_shortcut("L"))).clicked() {
         actions.push(Action::Pull);
         ui.close();
     }
-    if ui.button("Push").clicked() {
+    if ui.add(egui::Button::new("Push").shortcut_text(theme::shift_cmd_shortcut("P"))).clicked() {
         actions.push(Action::Push { force: false });
         ui.close();
     }
@@ -133,7 +140,7 @@ fn branch_menu(ui: &mut Ui, state: &RepoState, actions: &mut Vec<Action>) {
         ui.close();
     }
     ui.separator();
-    if ui.button("Stash changes…").clicked() {
+    if ui.add(egui::Button::new("Stash changes…").shortcut_text(theme::shift_cmd_shortcut("S"))).clicked() {
         actions.push(Action::ShowDialog(Dialog::Stash { message: String::new(), include_untracked: true }));
         ui.close();
     }
@@ -154,44 +161,81 @@ pub fn main_toolbar(ui: &mut Ui, state: &RepoState, view: View, busy: bool, acti
         let (ahead, behind) = branch.map(|b| (b.ahead, b.behind)).unwrap_or_default();
         let has_remote = !state.remotes.is_empty();
 
-        if ui.add_enabled(has_remote && !busy, egui::Button::new("⟳ Fetch")).on_hover_text("Fetch all remotes").clicked() {
+        if ui
+            .add_enabled_ui(has_remote && !busy, |ui| icons::button(ui, Icon::Fetch, "Fetch"))
+            .inner
+            .on_hover_text(format!("Fetch all remotes ({})", theme::shift_cmd_shortcut("F")))
+            .clicked()
+        {
             actions.push(Action::Fetch);
         }
-        let pull_label = if behind > 0 { format!("⬇ Pull ({behind})") } else { "⬇ Pull".to_owned() };
-        if ui.add_enabled(has_remote && !busy, egui::Button::new(pull_label)).clicked() {
+        let pull_label = if behind > 0 { format!("Pull ({behind})") } else { "Pull".to_owned() };
+        if ui
+            .add_enabled_ui(has_remote && !busy, |ui| icons::button(ui, Icon::Pull, &pull_label))
+            .inner
+            .on_hover_text(format!("Pull from upstream ({})", theme::shift_cmd_shortcut("L")))
+            .clicked()
+        {
             actions.push(Action::Pull);
         }
-        let push_label = if ahead > 0 { format!("⬆ Push ({ahead})") } else { "⬆ Push".to_owned() };
+        let push_label = if ahead > 0 { format!("Push ({ahead})") } else { "Push".to_owned() };
         let push_tip = if branch.is_some_and(|b| b.upstream.is_none()) {
-            "Publish this branch and set its upstream"
+            format!("Publish this branch and set its upstream ({})", theme::shift_cmd_shortcut("P"))
         } else {
-            "Push to the upstream branch"
+            format!("Push to the upstream branch ({})", theme::shift_cmd_shortcut("P"))
         };
         if ui
-            .add_enabled(has_remote && !busy && state.head.branch.is_some(), egui::Button::new(push_label))
+            .add_enabled_ui(has_remote && !busy && state.head.branch.is_some(), |ui| {
+                icons::button(ui, Icon::Push, &push_label)
+            })
+            .inner
             .on_hover_text(push_tip)
             .clicked()
         {
             actions.push(Action::Push { force: false });
         }
         ui.separator();
-        if ui.add_enabled(!state.status.is_clean(), egui::Button::new("📦 Stash")).clicked() {
+        if ui
+            .add_enabled_ui(!state.status.is_clean(), |ui| icons::button(ui, Icon::Stash, "Stash"))
+            .inner
+            .on_hover_text(format!("Stash changes ({})", theme::shift_cmd_shortcut("S")))
+            .clicked()
+        {
             actions.push(Action::ShowDialog(Dialog::Stash { message: String::new(), include_untracked: true }));
         }
-        if ui.add_enabled(!state.stashes.is_empty(), egui::Button::new("Pop")).on_hover_text("Apply and drop the latest stash").clicked() {
+        if ui
+            .add_enabled_ui(!state.stashes.is_empty(), |ui| icons::button(ui, Icon::StashPop, "Pop"))
+            .inner
+            .on_hover_text("Apply and drop the latest stash")
+            .clicked()
+        {
             actions.push(Action::StashPop(0));
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("⟲").on_hover_text("Refresh (F5)").clicked() {
+            if icons::icon_button(ui, Icon::Keyboard).on_hover_text("Keyboard shortcuts (?)").clicked() {
+                actions.push(Action::ShowDialog(Dialog::Shortcuts));
+            }
+            if icons::icon_button(ui, Icon::Refresh)
+                .on_hover_text(format!("Refresh ({} / F5)", theme::cmd_shortcut("R")))
+                .clicked()
+            {
                 actions.push(Action::Refresh);
             }
             let change_count = state.status.unstaged.len() + state.status.staged.len() + state.status.conflicted.len();
-            if ui.selectable_label(view == View::History, "History").clicked() {
+            if ui
+                .selectable_label(view == View::History, "History")
+                .on_hover_text(theme::cmd_shortcut("2"))
+                .clicked()
+            {
                 actions.push(Action::SetView(View::History));
             }
             let changes_label = if change_count > 0 { format!("Changes ({change_count})") } else { "Changes".to_owned() };
-            if ui.selectable_label(view == View::Changes, changes_label).clicked() {
+            if ui
+                .selectable_label(view == View::Changes, changes_label)
+                .on_hover_text(theme::cmd_shortcut("1"))
+                .clicked()
+            {
                 actions.push(Action::SetView(View::Changes));
             }
         });
@@ -199,8 +243,9 @@ pub fn main_toolbar(ui: &mut Ui, state: &RepoState, view: View, busy: bool, acti
 }
 
 fn branch_switcher(ui: &mut Ui, state: &RepoState, actions: &mut Vec<Action>) {
+    icons::inline(ui, Icon::Branch, 14.0, ui.visuals().weak_text_color());
     egui::ComboBox::from_id_salt("branch-switcher")
-        .selected_text(format!("⎇ {}", state.head.label()))
+        .selected_text(state.head.label())
         .width(200.0)
         .show_ui(ui, |ui| {
             for branch in state.local_branches() {
@@ -229,7 +274,8 @@ pub fn operation_banner(ui: &mut Ui, state: &RepoState, actions: &mut Vec<Action
         .inner_margin(6.0)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("⚠ {label}")).strong());
+                icons::inline(ui, Icon::Warning, 15.0, ui.visuals().warn_fg_color);
+                ui.label(RichText::new(label).strong());
                 if conflicts > 0 {
                     ui.label(format!("— {conflicts} conflicted file(s). Resolve them, then stage."));
                 } else if state.operation == RepoOperation::Merge {
@@ -273,9 +319,11 @@ pub fn status_bar(
         if let Some(state) = state {
             ui.weak(state.repo.workdir().display().to_string());
             if let Some(branch) = state.current_branch() {
+                ui.separator();
+                icons::inline(ui, Icon::Branch, 13.0, ui.visuals().weak_text_color());
                 match &branch.upstream {
-                    Some(upstream) => ui.weak(format!("⎇ {} → {upstream}  ↑{} ↓{}", branch.name, branch.ahead, branch.behind)),
-                    None => ui.weak(format!("⎇ {} (not published)", branch.name)),
+                    Some(upstream) => ui.weak(format!("{} → {upstream}  ↑{} ↓{}", branch.name, branch.ahead, branch.behind)),
+                    None => ui.weak(format!("{} (not published)", branch.name)),
                 };
             }
         }

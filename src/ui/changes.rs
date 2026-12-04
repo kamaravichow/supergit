@@ -9,9 +9,28 @@ use crate::settings::DiffMode;
 use crate::state::{ChangeSelection, RepoState};
 use crate::ui::dialogs::Dialog;
 use crate::ui::diff_view::{self, HunkControls};
+use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 
-pub fn show(ui: &mut Ui, state: &mut RepoState, diff_mode: DiffMode, actions: &mut Vec<Action>) {
+pub fn commit_summary_id() -> egui::Id {
+    egui::Id::unique("commit-summary-input")
+}
+
+pub fn commit_body_id() -> egui::Id {
+    egui::Id::unique("commit-body-input")
+}
+
+pub fn show(
+    ui: &mut Ui,
+    state: &mut RepoState,
+    diff_mode: DiffMode,
+    allow_keyboard: bool,
+    actions: &mut Vec<Action>,
+) {
+    if allow_keyboard {
+        handle_keyboard(ui, state, actions);
+    }
+
     egui::Panel::left("changes-list")
         .resizable(true)
         .default_size(360.0)
@@ -23,6 +42,7 @@ pub fn show(ui: &mut Ui, state: &mut RepoState, diff_mode: DiffMode, actions: &m
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 file_lists(ui, state, actions);
             });
+            state.scroll_to_selection = false;
         });
 
     egui::CentralPanel::default().show(ui, |ui| match (&state.selection, &state.working_diff) {
@@ -34,11 +54,141 @@ pub fn show(ui: &mut Ui, state: &mut RepoState, diff_mode: DiffMode, actions: &m
             let note = if state.status.is_clean() {
                 "Working tree clean — nothing to commit"
             } else {
-                "Select a file to see its changes"
+                "Select a file to see its changes (↑/↓ or j/k)"
             };
             ui.centered_and_justified(|ui| ui.weak(note));
         }
     });
+}
+
+fn all_selections(state: &RepoState) -> Vec<ChangeSelection> {
+    let mut items = Vec::with_capacity(
+        state.status.conflicted.len() + state.status.unstaged.len() + state.status.staged.len(),
+    );
+    for c in &state.status.conflicted {
+        items.push(ChangeSelection::Conflict(c.path.clone()));
+    }
+    for c in &state.status.unstaged {
+        items.push(ChangeSelection::Working(ChangeArea::Unstaged, c.path.clone()));
+    }
+    for c in &state.status.staged {
+        items.push(ChangeSelection::Working(ChangeArea::Staged, c.path.clone()));
+    }
+    items
+}
+
+fn handle_keyboard(ui: &mut Ui, state: &mut RepoState, actions: &mut Vec<Action>) {
+    if ui.ctx().egui_wants_keyboard_input() {
+        return;
+    }
+
+    let items = all_selections(state);
+    let current_idx = state
+        .selection
+        .as_ref()
+        .and_then(|sel| items.iter().position(|item| item == sel));
+
+    let mut next_idx: Option<usize> = None;
+    let mut toggle_stage = false;
+    let mut stage_all = false;
+    let mut unstage_all = false;
+    let mut discard_selected = false;
+    let mut focus_commit = false;
+    let mut toggle_amend = false;
+
+    ui.input_mut(|i| {
+        if !items.is_empty() {
+            if i.consume_key(Modifiers::NONE, Key::ArrowDown) || i.consume_key(Modifiers::NONE, Key::J) {
+                next_idx = Some(match current_idx {
+                    Some(idx) => (idx + 1).min(items.len() - 1),
+                    None => 0,
+                });
+            } else if i.consume_key(Modifiers::NONE, Key::ArrowUp) || i.consume_key(Modifiers::NONE, Key::K) {
+                next_idx = Some(match current_idx {
+                    Some(idx) => idx.saturating_sub(1),
+                    None => items.len() - 1,
+                });
+            } else if i.consume_key(Modifiers::NONE, Key::Home) {
+                next_idx = Some(0);
+            } else if i.consume_key(Modifiers::NONE, Key::End) {
+                next_idx = Some(items.len() - 1);
+            }
+        }
+        if i.consume_key(Modifiers::NONE, Key::Space) || i.consume_key(Modifiers::NONE, Key::S) {
+            toggle_stage = true;
+        } else if i.consume_key(Modifiers::SHIFT, Key::S) {
+            stage_all = true;
+        } else if i.consume_key(Modifiers::SHIFT, Key::U) {
+            unstage_all = true;
+        } else if i.consume_key(Modifiers::NONE, Key::D)
+            || i.consume_key(Modifiers::NONE, Key::Delete)
+            || i.consume_key(Modifiers::NONE, Key::Backspace)
+        {
+            discard_selected = true;
+        } else if i.consume_key(Modifiers::NONE, Key::C) {
+            focus_commit = true;
+        } else if i.consume_key(Modifiers::NONE, Key::A) {
+            toggle_amend = true;
+        }
+    });
+
+    if let Some(idx) = next_idx
+        && let Some(target) = items.get(idx)
+    {
+        state.scroll_to_selection = true;
+        match target {
+            ChangeSelection::Working(area, path) => {
+                actions.push(Action::SelectChange(*area, path.clone()));
+            }
+            ChangeSelection::Conflict(path) => {
+                actions.push(Action::SelectConflict(path.clone()));
+            }
+        }
+    }
+
+    if toggle_stage && let Some(ChangeSelection::Working(area, path)) = &state.selection {
+        match area {
+            ChangeArea::Unstaged => actions.push(Action::StageFile(path.clone())),
+            ChangeArea::Staged => actions.push(Action::UnstageFile(path.clone())),
+        }
+    }
+
+    if stage_all && !state.status.unstaged.is_empty() {
+        actions.push(Action::StageAll);
+    }
+    if unstage_all && !state.status.staged.is_empty() {
+        actions.push(Action::UnstageAll);
+    }
+
+    if discard_selected
+        && let Some(ChangeSelection::Working(ChangeArea::Unstaged, path)) = &state.selection
+        && let Some(change) = state.status.unstaged.iter().find(|c| &c.path == path)
+    {
+        let message = if change.kind == ChangeKind::Untracked {
+            format!("Delete the untracked file '{}'? This cannot be undone.", change.path)
+        } else {
+            format!("Discard all unstaged changes to '{}'? This cannot be undone.", change.path)
+        };
+        actions.push(Action::ShowDialog(Dialog::confirm(
+            "Discard changes",
+            message,
+            "Discard",
+            Action::DiscardFile(change.clone()),
+        )));
+    }
+
+    if focus_commit {
+        ui.ctx().memory_mut(|m| m.request_focus(commit_summary_id()));
+    }
+
+    if toggle_amend && state.head.commit.is_some() && state.operation != RepoOperation::Merge {
+        state.message.amend = !state.message.amend;
+        if state.message.amend && state.message.summary.trim().is_empty()
+            && let Some(previous) = state.repo.head_message()
+        {
+            state.message.set_from(&previous);
+        }
+    }
 }
 
 fn hunk_controls(selection: &ChangeSelection, kind: ChangeKind) -> HunkControls {
@@ -105,17 +255,20 @@ fn file_lists(ui: &mut Ui, state: &RepoState, actions: &mut Vec<Action>) {
 fn change_row(ui: &mut Ui, change: &FileChange, area: ChangeArea, state: &RepoState, actions: &mut Vec<Action>) {
     let selected = state.selection == Some(ChangeSelection::Working(area, change.path.clone()));
     ui.horizontal(|ui| {
-        let (symbol, tooltip) = match area {
-            ChangeArea::Unstaged => ("+", "Stage"),
-            ChangeArea::Staged => ("−", "Unstage"),
+        let (icon, tooltip) = match area {
+            ChangeArea::Unstaged => (Icon::Plus, "Stage (Space / s)"),
+            ChangeArea::Staged => (Icon::Minus, "Unstage (Space / s)"),
         };
-        if ui.small_button(symbol).on_hover_text(tooltip).clicked() {
+        if icons::small_icon_button(ui, icon).on_hover_text(tooltip).clicked() {
             actions.push(toggle_stage_action(change, area));
         }
         kind_badge(ui, change.kind);
         let response = ui
             .add(egui::Button::selectable(selected, path_text(change)).truncate())
             .on_hover_text(format!("{} — {}", change.kind.description(), change.path));
+        if selected && state.scroll_to_selection {
+            response.scroll_to_me(Some(egui::Align::Center));
+        }
         if response.clicked() {
             actions.push(Action::SelectChange(area, change.path.clone()));
         }
@@ -208,6 +361,9 @@ fn conflict_row(ui: &mut Ui, change: &FileChange, state: &RepoState, actions: &m
     ui.horizontal(|ui| {
         kind_badge(ui, ChangeKind::Conflicted);
         let response = ui.add(egui::Button::selectable(selected, path_text(change)).truncate());
+        if selected && state.scroll_to_selection {
+            response.scroll_to_me(Some(egui::Align::Center));
+        }
         if response.clicked() {
             actions.push(Action::SelectConflict(change.path.clone()));
         }
@@ -282,17 +438,29 @@ fn commit_box(ui: &mut Ui, state: &mut RepoState, actions: &mut Vec<Action>) {
                 .on_hover_text("Keep the summary line under 72 characters");
         });
     });
-    ui.add(
+    let summary_resp = ui.add(
         TextEdit::singleline(&mut state.message.summary)
-            .hint_text("Summary (required)")
+            .id(commit_summary_id())
+            .hint_text("Summary (required) — press c to focus")
             .desired_width(f32::INFINITY),
     );
-    ui.add(
+    if summary_resp.has_focus() {
+        if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            ui.ctx().memory_mut(|m| m.surrender_focus(commit_summary_id()));
+        } else if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+            ui.ctx().memory_mut(|m| m.request_focus(commit_body_id()));
+        }
+    }
+    let body_resp = ui.add(
         TextEdit::multiline(&mut state.message.body)
+            .id(commit_body_id())
             .hint_text("Description")
             .desired_rows(4)
             .desired_width(f32::INFINITY),
     );
+    if body_resp.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        ui.ctx().memory_mut(|m| m.surrender_focus(commit_body_id()));
+    }
 
     let can_amend = state.head.commit.is_some() && !in_merge;
     let amend_changed = ui
@@ -318,7 +486,7 @@ fn commit_box(ui: &mut Ui, state: &mut RepoState, actions: &mut Vec<Action>) {
     let button = egui::Button::new(RichText::new(label).strong()).min_size(egui::vec2(ui.available_width(), 28.0));
     let clicked = ui
         .add_enabled(can_commit, button)
-        .on_hover_text("⌘/Ctrl + Enter")
+        .on_hover_text(format!("{} + Enter", if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" }))
         .clicked();
     let shortcut = can_commit && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
     if clicked || shortcut {

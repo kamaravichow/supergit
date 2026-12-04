@@ -52,6 +52,7 @@ pub struct HistoryState {
     pub selected: Option<CommitInfo>,
     pub files: Vec<FileDiff>,
     pub selected_file: usize,
+    pub scroll_to_selected: bool,
 }
 
 impl HistoryState {
@@ -94,6 +95,7 @@ pub struct RepoState {
     pub stashes: Vec<StashInfo>,
     pub remotes: Vec<RemoteInfo>,
     pub selection: Option<ChangeSelection>,
+    pub scroll_to_selection: bool,
     pub working_diff: Option<FileDiff>,
     pub message: CommitMessage,
     pub history: HistoryState,
@@ -120,6 +122,7 @@ impl RepoState {
             stashes: Vec::new(),
             remotes: Vec::new(),
             selection: None,
+            scroll_to_selection: false,
             working_diff: None,
             message: CommitMessage::default(),
             history: HistoryState { limit: HISTORY_PAGE, ..Default::default() },
@@ -165,6 +168,21 @@ impl RepoState {
     pub fn select_change(&mut self, selection: ChangeSelection) {
         self.selection = Some(selection);
         self.reload_working_diff();
+    }
+
+    /// Moves selection to the neighbor in `area` before `path` is staged/unstaged,
+    /// so repeated Space presses walk down the list instead of bouncing between lists.
+    pub fn advance_selection_past(&mut self, area: ChangeArea, path: &str) {
+        if self.selection != Some(ChangeSelection::Working(area, path.to_owned())) {
+            return;
+        }
+        let files = self.status.files(area);
+        let Some(idx) = files.iter().position(|c| c.path == path) else { return };
+        let neighbor = files.get(idx + 1).or_else(|| idx.checked_sub(1).and_then(|i| files.get(i)));
+        if let Some(next) = neighbor {
+            self.selection = Some(ChangeSelection::Working(area, next.path.clone()));
+            self.scroll_to_selection = true;
+        }
     }
 
     pub fn reload_working_diff(&mut self) {

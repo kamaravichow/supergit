@@ -12,7 +12,7 @@ use crate::git::cli::{self, GitCommand};
 use crate::git::{ChangeKind, RepoOperation, short_oid};
 use crate::jobs::{JobResult, JobRunner, OnSuccess};
 use crate::platform;
-use crate::settings::Settings;
+use crate::settings::{DiffMode, Settings};
 use crate::state::{BlameView, ChangeSelection, RepoState};
 use crate::ui::dialogs::{self, Dialog, DialogOutcome};
 use crate::ui::toolbar::{self, StatusMessage};
@@ -31,6 +31,7 @@ pub struct SuperGitApp {
     repo: Option<RepoState>,
     view: View,
     dialog: Option<Dialog>,
+    dialog_just_opened: bool,
     jobs: JobRunner,
     log: Vec<LogEntry>,
     status_message: Option<StatusMessage>,
@@ -42,6 +43,7 @@ impl SuperGitApp {
     /// Opens `initial_path` if given, otherwise the last repository used.
     pub fn new(cc: &eframe::CreationContext<'_>, initial_path: Option<PathBuf>) -> Self {
         let settings = Settings::load(cc.storage);
+        theme::configure_fonts(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx, settings.dark_mode);
         let mut app = Self {
             applied_dark_mode: settings.dark_mode,
@@ -49,6 +51,7 @@ impl SuperGitApp {
             repo: None,
             view: View::Changes,
             dialog: None,
+            dialog_just_opened: false,
             jobs: JobRunner::new(),
             log: Vec::new(),
             status_message: None,
@@ -86,9 +89,12 @@ impl SuperGitApp {
                 .show(ui, |ui| self.draw_output(ui));
         }
 
+        let allow_keyboard =
+            self.dialog.is_none() && self.repo.as_ref().is_none_or(|s| s.blame.is_none());
+
         let Some(state) = self.repo.as_mut() else {
             egui::CentralPanel::default().show(ui, |ui| {
-                welcome::show(ui, &self.settings.recent_repositories, actions);
+                welcome::show(ui, &self.settings.recent_repositories, allow_keyboard, actions);
             });
             return;
         };
@@ -107,10 +113,15 @@ impl SuperGitApp {
             .show(ui, |ui| sidebar::show(ui, state, actions));
 
         egui::CentralPanel::default().show(ui, |ui| match self.view {
-            View::Changes => changes::show(ui, state, self.settings.diff_mode, actions),
-            View::History => {
-                history::show(ui, state, self.settings.diff_mode, &mut self.settings.history_all_branches, actions)
-            }
+            View::Changes => changes::show(ui, state, self.settings.diff_mode, allow_keyboard, actions),
+            View::History => history::show(
+                ui,
+                state,
+                self.settings.diff_mode,
+                &mut self.settings.history_all_branches,
+                allow_keyboard,
+                actions,
+            ),
         });
     }
 
@@ -132,9 +143,14 @@ impl SuperGitApp {
         });
     }
 
+    fn open_dialog(&mut self, dialog: Dialog) {
+        self.dialog = Some(dialog);
+        self.dialog_just_opened = true;
+    }
+
     fn draw_overlays(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         if let Some(dialog) = self.dialog.as_mut() {
-            match dialogs::show(ctx, dialog) {
+            match dialogs::show(ctx, dialog, &mut self.dialog_just_opened) {
                 DialogOutcome::Open => {}
                 DialogOutcome::Closed => self.dialog = None,
                 DialogOutcome::Submitted(action) => {
@@ -151,15 +167,31 @@ impl SuperGitApp {
         }
     }
 
-    fn collect_shortcuts(&self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+    fn collect_shortcuts(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         if self.dialog.is_some() {
             return;
         }
+        let typing = ctx.egui_wants_keyboard_input();
+        let has_repo = self.repo.is_some();
+        let busy = self.jobs.is_busy();
+        let has_remote = self.repo.as_ref().is_some_and(|s| !s.remotes.is_empty());
+        let has_branch = self.repo.as_ref().is_some_and(|s| s.head.branch.is_some());
+        let has_changes = self.repo.as_ref().is_some_and(|s| !s.status.is_clean());
+        let head_label = self.repo.as_ref().map(|s| s.head.label());
+
+        let mut focus_history_search = false;
+        let mut toggle_diff_mode = false;
+        let mut toggle_output = false;
+
         ctx.input_mut(|input| {
+            let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
+
             if input.consume_key(Modifiers::COMMAND, Key::O) {
                 actions.push(Action::PickRepositoryFolder);
             }
-            if input.consume_key(Modifiers::NONE, Key::F5) || input.consume_key(Modifiers::COMMAND, Key::R) {
+            if input.consume_key(Modifiers::COMMAND, Key::R)
+                || (!typing && input.consume_key(Modifiers::NONE, Key::F5))
+            {
                 actions.push(Action::Refresh);
             }
             if input.consume_key(Modifiers::COMMAND, Key::Num1) {
@@ -168,7 +200,59 @@ impl SuperGitApp {
             if input.consume_key(Modifiers::COMMAND, Key::Num2) {
                 actions.push(Action::SetView(View::History));
             }
+            if input.consume_key(Modifiers::COMMAND, Key::D) {
+                toggle_diff_mode = true;
+            }
+            if input.consume_key(Modifiers::COMMAND, Key::J) {
+                toggle_output = true;
+            }
+            if has_repo && input.consume_key(Modifiers::COMMAND, Key::F) {
+                actions.push(Action::SetView(View::History));
+                focus_history_search = true;
+            }
+            if has_repo && input.consume_key(Modifiers::COMMAND, Key::N) {
+                actions.push(Action::ShowDialog(Dialog::CreateBranch {
+                    name: String::new(),
+                    start: None,
+                    start_label: head_label.unwrap_or_default(),
+                    checkout: true,
+                }));
+            }
+            if has_repo && has_remote && !busy && input.consume_key(cmd_shift, Key::F) {
+                actions.push(Action::Fetch);
+            }
+            if has_repo && has_remote && !busy && input.consume_key(cmd_shift, Key::L) {
+                actions.push(Action::Pull);
+            }
+            if has_repo && has_remote && has_branch && !busy && input.consume_key(cmd_shift, Key::P) {
+                actions.push(Action::Push { force: false });
+            }
+            if has_repo && has_changes && input.consume_key(cmd_shift, Key::S) {
+                actions.push(Action::ShowDialog(Dialog::Stash {
+                    message: String::new(),
+                    include_untracked: true,
+                }));
+            }
+            if !typing
+                && (input.consume_key(Modifiers::NONE, Key::Questionmark)
+                    || input.consume_key(Modifiers::SHIFT, Key::Slash))
+            {
+                actions.push(Action::ShowDialog(Dialog::Shortcuts));
+            }
         });
+
+        if toggle_diff_mode {
+            self.settings.diff_mode = match self.settings.diff_mode {
+                DiffMode::Unified => DiffMode::SideBySide,
+                DiffMode::SideBySide => DiffMode::Unified,
+            };
+        }
+        if toggle_output {
+            self.settings.show_output_panel = !self.settings.show_output_panel;
+        }
+        if focus_history_search {
+            ctx.memory_mut(|m| m.request_focus(history::search_input_id()));
+        }
     }
 
     // ------------------------------------------------------------------------
@@ -202,7 +286,7 @@ impl SuperGitApp {
             Err(error) => {
                 let is_plain_folder = path.is_dir() && error.to_string().contains("not inside a Git repository");
                 if is_plain_folder {
-                    self.dialog = Some(Dialog::confirm(
+                    self.open_dialog(Dialog::confirm(
                         "Not a Git repository",
                         format!("{} is not a Git repository. Create a new repository there?", path.display()),
                         "Create repository",
@@ -323,7 +407,7 @@ impl SuperGitApp {
             Action::ForgetRecent(path) => self.settings.forget_repository(&path),
             Action::Refresh => self.refresh(),
             Action::SetView(view) => self.view = view,
-            Action::ShowDialog(dialog) => self.dialog = Some(dialog),
+            Action::ShowDialog(dialog) => self.open_dialog(dialog),
             Action::CopyText(text) => ctx.copy_text(text),
             Action::Clone { url, destination } => self.start_clone(ctx, &url, destination),
             other => {
@@ -343,8 +427,14 @@ impl SuperGitApp {
             Action::SelectConflict(path) => {
                 self.with_state(|s| s.select_change(ChangeSelection::Conflict(path)));
             }
-            Action::StageFile(path) => self.run_local(&format!("Stage {path}"), |s| s.repo.stage_path(&path)),
-            Action::UnstageFile(path) => self.run_local(&format!("Unstage {path}"), |s| s.repo.unstage_path(&path)),
+            Action::StageFile(path) => {
+                self.with_state(|s| s.advance_selection_past(crate::git::ChangeArea::Unstaged, &path));
+                self.run_local(&format!("Stage {path}"), |s| s.repo.stage_path(&path));
+            }
+            Action::UnstageFile(path) => {
+                self.with_state(|s| s.advance_selection_past(crate::git::ChangeArea::Staged, &path));
+                self.run_local(&format!("Unstage {path}"), |s| s.repo.unstage_path(&path));
+            }
             Action::StageAll => self.run_local("Stage all", |s| s.repo.stage_all()),
             Action::UnstageAll => self.run_local("Unstage all", |s| s.repo.unstage_all()),
             Action::DiscardFile(change) => {

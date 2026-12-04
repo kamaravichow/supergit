@@ -1,7 +1,10 @@
 //! The "History" view: commit graph and list on top; the selected commit's
 //! details, changed files and diff below.
 
-use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, pos2, vec2};
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Key, Modifiers, Pos2, Rect, RichText, ScrollArea, Sense,
+    Stroke, TextEdit, Ui, pos2, vec2,
+};
 
 use crate::actions::Action;
 use crate::git::graph::GraphRow;
@@ -10,6 +13,7 @@ use crate::settings::DiffMode;
 use crate::state::RepoState;
 use crate::ui::dialogs::Dialog;
 use crate::ui::diff_view::{self, HunkControls};
+use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 
 const ROW_HEIGHT: f32 = 24.0;
@@ -22,8 +26,12 @@ pub fn show(
     state: &mut RepoState,
     diff_mode: DiffMode,
     all_branches: &mut bool,
+    allow_keyboard: bool,
     actions: &mut Vec<Action>,
 ) {
+    if allow_keyboard {
+        handle_keyboard(ui, state, actions);
+    }
     toolbar(ui, state, all_branches, actions);
     ui.separator();
 
@@ -39,13 +47,118 @@ pub fn show(
     egui::CentralPanel::default().show(ui, |ui| commit_details(ui, state, diff_mode, actions));
 }
 
+fn handle_keyboard(ui: &mut Ui, state: &mut RepoState, actions: &mut Vec<Action>) {
+    if ui.ctx().egui_wants_keyboard_input() {
+        return;
+    }
+
+    let visible = state.history.visible_indices();
+    let selected_id = state.history.selected.as_ref().map(|c| c.id);
+    let current_pos = selected_id
+        .and_then(|id| visible.iter().position(|&idx| state.history.commits[idx].id == id));
+
+    let mut next_pos: Option<usize> = None;
+    let mut file_delta: i32 = 0;
+    let mut focus_search = false;
+
+    ui.input_mut(|i| {
+        if i.consume_key(Modifiers::NONE, Key::Slash) {
+            focus_search = true;
+            return;
+        }
+        if !visible.is_empty() {
+            if i.consume_key(Modifiers::NONE, Key::ArrowDown) || i.consume_key(Modifiers::NONE, Key::J) {
+                next_pos = Some(match current_pos {
+                    Some(pos) => (pos + 1).min(visible.len() - 1),
+                    None => 0,
+                });
+            } else if i.consume_key(Modifiers::NONE, Key::ArrowUp) || i.consume_key(Modifiers::NONE, Key::K) {
+                next_pos = Some(match current_pos {
+                    Some(pos) => pos.saturating_sub(1),
+                    None => 0,
+                });
+            } else if i.consume_key(Modifiers::NONE, Key::PageDown) {
+                next_pos = Some(match current_pos {
+                    Some(pos) => (pos + 15).min(visible.len() - 1),
+                    None => 0,
+                });
+            } else if i.consume_key(Modifiers::NONE, Key::PageUp) {
+                next_pos = Some(match current_pos {
+                    Some(pos) => pos.saturating_sub(15),
+                    None => 0,
+                });
+            } else if i.consume_key(Modifiers::NONE, Key::Home) {
+                next_pos = Some(0);
+            } else if i.consume_key(Modifiers::NONE, Key::End) {
+                next_pos = Some(visible.len() - 1);
+            }
+        }
+        if i.consume_key(Modifiers::NONE, Key::ArrowRight)
+            || i.consume_key(Modifiers::NONE, Key::L)
+            || i.consume_key(Modifiers::NONE, Key::CloseBracket)
+        {
+            file_delta = 1;
+        } else if i.consume_key(Modifiers::NONE, Key::ArrowLeft)
+            || i.consume_key(Modifiers::NONE, Key::H)
+            || i.consume_key(Modifiers::NONE, Key::OpenBracket)
+        {
+            file_delta = -1;
+        }
+    });
+
+    if focus_search {
+        ui.ctx().memory_mut(|m| m.request_focus(search_input_id()));
+    }
+
+    if let Some(pos) = next_pos
+        && let Some(&commit_idx) = visible.get(pos)
+    {
+        state.history.scroll_to_selected = true;
+        actions.push(Action::SelectCommit(state.history.commits[commit_idx].id));
+    }
+
+    if file_delta != 0 && !state.history.files.is_empty() {
+        let len = state.history.files.len();
+        let next_file = if file_delta > 0 {
+            (state.history.selected_file + 1).min(len - 1)
+        } else {
+            state.history.selected_file.saturating_sub(1)
+        };
+        if next_file != state.history.selected_file {
+            actions.push(Action::SelectCommitFile(next_file));
+        }
+    }
+}
+
 fn toolbar(ui: &mut Ui, state: &mut RepoState, all_branches: &mut bool, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        ui.add(
+        icons::inline(ui, Icon::Search, 14.0, ui.visuals().weak_text_color());
+        let search_resp = ui.add(
             TextEdit::singleline(&mut state.history.search)
-                .hint_text("🔍 Search message, author or SHA")
+                .id(search_input_id())
+                .hint_text("Search message, author or SHA (/)")
                 .desired_width(280.0),
         );
+        if search_resp.has_focus() {
+            if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                if !state.history.search.is_empty() {
+                    state.history.search.clear();
+                } else {
+                    ui.ctx().memory_mut(|m| m.surrender_focus(search_input_id()));
+                }
+            } else if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+                ui.ctx().memory_mut(|m| m.surrender_focus(search_input_id()));
+                if let Some(&first_idx) = state.history.visible_indices().first() {
+                    state.history.scroll_to_selected = true;
+                    actions.push(Action::SelectCommit(state.history.commits[first_idx].id));
+                }
+            }
+        }
+        if !state.history.search.is_empty()
+            && icons::small_icon_button(ui, Icon::Close).on_hover_text("Clear search (Esc)").clicked()
+        {
+            state.history.search.clear();
+        }
         if ui.checkbox(all_branches, "All branches").changed() {
             actions.push(Action::Refresh);
         }
@@ -56,45 +169,55 @@ fn toolbar(ui: &mut Ui, state: &mut RepoState, all_branches: &mut bool, actions:
     });
 }
 
+pub fn search_input_id() -> egui::Id {
+    egui::Id::unique("history-search-input")
+}
+
 // ----------------------------------------------------------------------------
 // Commit list
 
-fn commit_list(ui: &mut Ui, state: &RepoState, actions: &mut Vec<Action>) {
-    let history = &state.history;
-    let visible = history.visible_indices();
+fn commit_list(ui: &mut Ui, state: &mut RepoState, actions: &mut Vec<Action>) {
+    let visible = state.history.visible_indices();
     if visible.is_empty() {
-        let note = if history.commits.is_empty() { "No commits yet" } else { "No commits match the search" };
+        let note = if state.history.commits.is_empty() { "No commits yet" } else { "No commits match the search" };
         ui.centered_and_justified(|ui| ui.weak(note));
         return;
     }
 
-    let show_graph = history.search.trim().is_empty();
+    let show_graph = state.history.search.trim().is_empty();
     let lanes = if show_graph {
-        history.graph.iter().map(|r| r.width).max().unwrap_or(1).min(MAX_GRAPH_LANES)
+        state.history.graph.iter().map(|r| r.width).max().unwrap_or(1).min(MAX_GRAPH_LANES)
     } else {
         0
     };
     let graph_width = lanes as f32 * LANE_WIDTH + if show_graph { 10.0 } else { 0.0 };
-    let selected = history.selected.as_ref().map(|c| c.id);
+    let selected = state.history.selected.as_ref().map(|c| c.id);
 
-    ScrollArea::vertical()
-        .id_salt("history-rows")
-        .auto_shrink(false)
-        .show_rows(ui, ROW_HEIGHT, visible.len(), |ui, range| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for &index in &visible[range] {
-                let commit = &history.commits[index];
-                let graph_row = show_graph.then(|| &history.graph[index]);
-                let labels = history.labels.get(&commit.id).map(Vec::as_slice).unwrap_or_default();
-                let is_head = state.head.commit == Some(commit.id);
-                let row = CommitRow { commit, graph_row, labels, graph_width, is_head };
-                let response = row.paint(ui, selected == Some(commit.id));
-                if response.clicked() {
-                    actions.push(Action::SelectCommit(commit.id));
-                }
-                response.context_menu(|ui| commit_menu(ui, commit, state, actions));
+    let mut scroll = ScrollArea::vertical().id_salt("history-rows").auto_shrink(false);
+    if std::mem::take(&mut state.history.scroll_to_selected)
+        && let Some(sel_id) = selected
+        && let Some(pos) = visible.iter().position(|&idx| state.history.commits[idx].id == sel_id)
+    {
+        let target_y = (pos as f32 * ROW_HEIGHT - ui.available_height() * 0.4).max(0.0);
+        scroll = scroll.vertical_scroll_offset(target_y);
+    }
+
+    let history = &state.history;
+    scroll.show_rows(ui, ROW_HEIGHT, visible.len(), |ui, range| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for &index in &visible[range] {
+            let commit = &history.commits[index];
+            let graph_row = show_graph.then(|| &history.graph[index]);
+            let labels = history.labels.get(&commit.id).map(Vec::as_slice).unwrap_or_default();
+            let is_head = state.head.commit == Some(commit.id);
+            let row = CommitRow { commit, graph_row, labels, graph_width, is_head };
+            let response = row.paint(ui, selected == Some(commit.id));
+            if response.clicked() {
+                actions.push(Action::SelectCommit(commit.id));
             }
-        });
+            response.context_menu(|ui| commit_menu(ui, commit, state, actions));
+        }
+    });
 }
 
 struct CommitRow<'a> {

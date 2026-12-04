@@ -6,6 +6,7 @@ use crate::actions::{Action, View};
 use crate::git::{BranchInfo, StashInfo, TagInfo, short_oid};
 use crate::state::RepoState;
 use crate::ui::dialogs::Dialog;
+use crate::ui::icons::{self, Icon};
 
 pub fn show(ui: &mut Ui, state: &RepoState, actions: &mut Vec<Action>) {
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -43,7 +44,7 @@ fn local_branches(ui: &mut Ui, state: &RepoState, actions: &mut Vec<Action>) {
 }
 
 fn local_branch_row(ui: &mut Ui, branch: &BranchInfo, state: &RepoState, actions: &mut Vec<Action>) {
-    let mut text = format!("{} {}", if branch.is_head { "●" } else { "  " }, branch.name);
+    let mut text = branch.name.clone();
     if branch.ahead > 0 {
         text.push_str(&format!("  ↑{}", branch.ahead));
     }
@@ -51,7 +52,13 @@ fn local_branch_row(ui: &mut Ui, branch: &BranchInfo, state: &RepoState, actions
         text.push_str(&format!("  ↓{}", branch.behind));
     }
     let label = if branch.is_head { RichText::new(text).strong() } else { RichText::new(text) };
-    let response = ui.selectable_label(branch.is_head, label);
+    let response = ui
+        .horizontal(|ui| {
+            let dot_color = branch.is_head.then(|| ui.visuals().selection.stroke.color);
+            icons::dot(ui, 3.2, dot_color);
+            ui.selectable_label(branch.is_head, label)
+        })
+        .inner;
     let response = match &branch.upstream {
         Some(upstream) => response.on_hover_text(format!("Tracks {upstream}\nDouble-click to check out")),
         None => response.on_hover_text("No upstream\nDouble-click to check out"),
@@ -206,7 +213,12 @@ fn remote_branch_row(ui: &mut Ui, branch: &BranchInfo, prefix: &str, actions: &m
 fn tags(ui: &mut Ui, tags: &[TagInfo], actions: &mut Vec<Action>) {
     section("Tags", tags.len()).default_open(false).show(ui, |ui| {
         for tag in tags {
-            let response = ui.selectable_label(false, format!("🏷 {}", tag.name));
+            let response = ui
+                .horizontal(|ui| {
+                    icons::inline(ui, Icon::Tag, 13.0, ui.visuals().weak_text_color());
+                    ui.selectable_label(false, &tag.name)
+                })
+                .inner;
             let response = match &tag.message {
                 Some(message) => response.on_hover_text(message),
                 None => response,

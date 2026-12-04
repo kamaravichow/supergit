@@ -1,7 +1,10 @@
 //! Colours, fonts and formatting shared by all views.
 
+use std::path::Path;
+use std::sync::Arc;
+
 use chrono::{Local, TimeZone};
-use egui::{Color32, FontId, Visuals};
+use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, TextStyle, Visuals};
 
 use crate::git::{ChangeKind, RefLabelKind};
 
@@ -92,12 +95,119 @@ pub fn mono(size: f32) -> FontId {
     FontId::monospace(size)
 }
 
+/// Loads crisp native system fonts (with egui's bundled fonts as fallback).
+pub fn configure_fonts(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+
+    if let Some(bytes) = load_first_existing(PROPORTIONAL_CANDIDATES) {
+        fonts.font_data.insert("system-ui".to_owned(), Arc::new(FontData::from_owned(bytes)));
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "system-ui".to_owned());
+    }
+
+    if let Some(bytes) = load_first_existing(MONOSPACE_CANDIDATES) {
+        fonts.font_data.insert("system-mono".to_owned(), Arc::new(FontData::from_owned(bytes)));
+        fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "system-mono".to_owned());
+    }
+
+    if let Some(bytes) = load_first_existing(SYMBOL_CANDIDATES) {
+        fonts.font_data.insert("system-symbols".to_owned(), Arc::new(FontData::from_owned(bytes)));
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            let list = fonts.families.entry(family).or_default();
+            let pos = usize::from(!list.is_empty());
+            list.insert(pos, "system-symbols".to_owned());
+        }
+    }
+
+    ctx.set_fonts(fonts);
+}
+
+#[cfg(target_os = "macos")]
+const PROPORTIONAL_CANDIDATES: &[&str] = &[
+    "/System/Library/Fonts/SFNS.ttf",
+    "/System/Library/Fonts/SFCompact.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+];
+
+#[cfg(target_os = "macos")]
+const MONOSPACE_CANDIDATES: &[&str] = &[
+    "/System/Library/Fonts/SFNSMono.ttf",
+    "/System/Library/Fonts/Monaco.ttf",
+];
+
+#[cfg(target_os = "macos")]
+const SYMBOL_CANDIDATES: &[&str] = &["/System/Library/Fonts/Apple Symbols.ttf"];
+
+#[cfg(target_os = "windows")]
+const PROPORTIONAL_CANDIDATES: &[&str] = &[r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\arial.ttf"];
+
+#[cfg(target_os = "windows")]
+const MONOSPACE_CANDIDATES: &[&str] = &[r"C:\Windows\Fonts\consola.ttf", r"C:\Windows\Fonts\lucon.ttf"];
+
+#[cfg(target_os = "windows")]
+const SYMBOL_CANDIDATES: &[&str] = &[r"C:\Windows\Fonts\seguisym.ttf"];
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+const PROPORTIONAL_CANDIDATES: &[&str] = &[
+    "/usr/share/fonts/truetype/inter/Inter-Regular.ttf",
+    "/usr/share/fonts/opentype/inter/Inter-Regular.otf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
+];
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+const MONOSPACE_CANDIDATES: &[&str] = &[
+    "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
+    "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+    "/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf",
+];
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+const SYMBOL_CANDIDATES: &[&str] = &[
+    "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+];
+
+fn load_first_existing(paths: &[&str]) -> Option<Vec<u8>> {
+    paths.iter().find_map(|p| std::fs::read(Path::new(p)).ok())
+}
+
+/// Formats a primary-modifier shortcut for menus and tooltips (e.g. `⌘O` or `Ctrl+O`).
+pub fn cmd_shortcut(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("⌘{key}")
+    } else {
+        format!("Ctrl+{key}")
+    }
+}
+
+/// Formats a Shift + primary-modifier shortcut (e.g. `⇧⌘F` or `Ctrl+Shift+F`).
+pub fn shift_cmd_shortcut(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("⇧⌘{key}")
+    } else {
+        format!("Ctrl+Shift+{key}")
+    }
+}
+
 pub fn apply(ctx: &egui::Context, dark_mode: bool) {
     ctx.set_theme(if dark_mode { egui::Theme::Dark } else { egui::Theme::Light });
     ctx.all_styles_mut(|style| {
         style.spacing.item_spacing = egui::vec2(8.0, 5.0);
-        style.spacing.button_padding = egui::vec2(8.0, 3.0);
+        style.spacing.button_padding = egui::vec2(8.0, 4.0);
         style.interaction.tooltip_delay = 0.3;
+
+        style.text_styles.insert(TextStyle::Heading, FontId::proportional(19.0));
+        style.text_styles.insert(TextStyle::Body, FontId::proportional(13.5));
+        style.text_styles.insert(TextStyle::Button, FontId::proportional(13.0));
+        style.text_styles.insert(TextStyle::Monospace, FontId::monospace(12.5));
+        style.text_styles.insert(TextStyle::Small, FontId::proportional(11.5));
     });
 }
 
