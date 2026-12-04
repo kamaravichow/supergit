@@ -7,7 +7,6 @@ description = "A fast desktop Git client written in Rust"
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11"] }
 egui = "0.38"
-egui_extras = "0.38"
 git2 = { version = "0.21", default-features = true }
 rfd = "0.18"
 anyhow = "1"

@@ -216,7 +216,7 @@ impl RepoState {
         self.history.labels = self.repo.ref_labels()?;
         if let Some(selected) = self.history.selected.as_ref().map(|c| c.id) {
             // Keep showing the commit if it still exists (it may be a stash).
-            if self.repo.commit(selected).is_err() {
+            if self.repo.commit_info(selected).is_err() {
                 self.clear_commit_selection();
             }
         }
@@ -232,7 +232,7 @@ impl RepoState {
         if self.history.selected.as_ref().is_some_and(|c| c.id == id) {
             return Ok(());
         }
-        self.history.selected = Some(self.repo.commit(id)?);
+        self.history.selected = Some(self.repo.commit_info(id)?);
         self.history.files = self.repo.commit_diff(id)?;
         self.history.selected_file = 0;
         Ok(())

@@ -34,7 +34,6 @@ enum Row<'a> {
 /// Measurements shared by every row of one frame.
 struct Metrics {
     font: FontId,
-    char_width: f32,
     gutter_width: f32,
     text_width: f32,
 }
@@ -132,7 +131,6 @@ fn measure(ui: &Ui, file: &FileDiff) -> Metrics {
         .unwrap_or(0) as f32;
     Metrics {
         font,
-        char_width,
         gutter_width: digits * char_width + 2.0 * TEXT_PADDING,
         text_width: (longest + 2.0) * char_width + 2.0 * TEXT_PADDING,
     }
@@ -161,8 +159,11 @@ fn hunk_header_row(
 
     // Buttons stay pinned to the visible right edge while scrolling sideways.
     let mut right = ui.clip_rect().right() - TEXT_PADDING;
+    let small_font = egui::TextStyle::Small.resolve(ui.style());
+    let padding = ui.spacing().button_padding.x;
     let mut button = |ui: &mut Ui, label: &str, tooltip: &str| {
-        let button_width = label.len() as f32 * 7.0 + 16.0;
+        let text_width = ui.painter().layout_no_wrap(label.to_owned(), small_font.clone(), Color32::WHITE).size().x;
+        let button_width = text_width + 2.0 * padding + 4.0;
         let slot = Rect::from_min_max(pos2(right - button_width, rect.top() + 1.0), pos2(right, rect.bottom() - 1.0));
         right -= button_width + 4.0;
         ui.put(slot, egui::Button::new(RichText::new(label).small())).on_hover_text(tooltip).clicked()

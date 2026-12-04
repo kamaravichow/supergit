@@ -81,16 +81,14 @@ impl GitRepo {
         let is_detached = self.repo.head_detached().unwrap_or(false);
         match self.repo.head() {
             Ok(head) => HeadInfo {
-                branch: if is_detached { None } else { head.shorthand().map(str::to_owned) },
+                branch: if is_detached { None } else { head.shorthand().ok().map(str::to_owned) },
                 commit: head.target(),
                 is_detached,
-                is_unborn: false,
             },
             Err(_) => HeadInfo {
                 branch: self.unborn_branch_name(),
                 commit: None,
                 is_detached: false,
-                is_unborn: true,
             },
         }
     }
@@ -98,7 +96,7 @@ impl GitRepo {
     /// Name of the branch HEAD will point at once the first commit is made.
     fn unborn_branch_name(&self) -> Option<String> {
         let head = self.repo.find_reference("HEAD").ok()?;
-        let target = head.symbolic_target()?;
+        let target = head.symbolic_target().ok().flatten()?;
         Some(target.trim_start_matches("refs/heads/").to_owned())
     }
 
@@ -343,6 +341,15 @@ impl GitRepo {
         if matches!(self.operation(), RepoOperation::Rebase) {
             bail!("A rebase is in progress: stage your fixes and press Continue instead");
         }
+        // Collect merge parents first: reading them needs `&mut self.repo`.
+        let mut merge_heads = Vec::new();
+        if self.repo.state() == RepositoryState::Merge {
+            self.repo.mergehead_foreach(|id| {
+                merge_heads.push(*id);
+                true
+            })?;
+        }
+
         let mut index = self.repo.index()?;
         if index.has_conflicts() {
             bail!("Resolve all conflicts before committing");
@@ -360,12 +367,7 @@ impl GitRepo {
         }
 
         let mut parent_ids: Vec<Oid> = self.head_commit().map(|c| c.id()).into_iter().collect();
-        if self.repo.state() == RepositoryState::Merge {
-            self.repo.mergehead_foreach(|id| {
-                parent_ids.push(*id);
-                true
-            })?;
-        }
+        parent_ids.extend(merge_heads);
         let parents = parent_ids
             .iter()
             .map(|id| self.repo.find_commit(*id))
@@ -383,7 +385,7 @@ impl GitRepo {
     }
 
     pub fn head_message(&self) -> Option<String> {
-        self.head_commit()?.message().map(str::to_owned)
+        self.head_commit()?.message().ok().map(str::to_owned)
     }
 
     /// The message git prepared for an in-progress merge, revert or cherry-pick.
@@ -424,17 +426,13 @@ impl GitRepo {
                 behind,
             });
         }
-        result.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        result.sort_by_key(|b| b.name.to_lowercase());
         Ok(result)
     }
 
     pub fn checkout_branch(&self, name: &str) -> Result<()> {
         let branch = self.repo.find_branch(name, BranchType::Local)?;
-        let refname = branch
-            .get()
-            .name()
-            .ok_or_else(|| anyhow!("Branch name is not valid UTF-8"))?
-            .to_owned();
+        let refname = branch.get().name()?.to_owned();
         let target = branch.get().peel(ObjectType::Commit)?;
         self.repo
             .checkout_tree(&target, Some(CheckoutBuilder::new().safe()))
@@ -528,7 +526,7 @@ impl GitRepo {
         Ok(commits)
     }
 
-    pub fn commit(&self, id: Oid) -> Result<CommitInfo> {
+    pub fn commit_info(&self, id: Oid) -> Result<CommitInfo> {
         Ok(commit_info(&self.repo.find_commit(id)?))
     }
 
@@ -555,7 +553,7 @@ impl GitRepo {
         }
         for reference in self.repo.references()? {
             let reference = reference?;
-            let Some(shorthand) = reference.shorthand().map(str::to_owned) else { continue };
+            let Ok(shorthand) = reference.shorthand().map(str::to_owned) else { continue };
             let kind = if reference.is_branch() {
                 RefLabelKind::LocalBranch
             } else if reference.is_remote() {
@@ -601,7 +599,7 @@ impl GitRepo {
                     let signature = hunk.final_signature();
                     let author = signature
                         .as_ref()
-                        .and_then(|s| s.name().map(str::to_owned))
+                        .and_then(|s| s.name().ok().map(str::to_owned))
                         .unwrap_or_else(|| "Not committed".to_owned());
                     let time = signature.map(|s| s.when().seconds()).unwrap_or(0);
                     (author, time)
@@ -623,12 +621,12 @@ impl GitRepo {
 
     pub fn tags(&self) -> Result<Vec<TagInfo>> {
         let mut tags = Vec::new();
-        for name in self.repo.tag_names(None)?.iter().flatten() {
+        for name in self.repo.tag_names(None)?.iter().flatten().flatten() {
             let reference = self.repo.find_reference(&format!("refs/tags/{name}"))?;
             let message = reference
                 .peel_to_tag()
                 .ok()
-                .and_then(|t| t.message().map(|m| m.trim().to_owned()));
+                .and_then(|t| t.message().ok().flatten().map(|m| m.trim().to_owned()));
             let Ok(commit) = reference.peel_to_commit() else { continue };
             tags.push(TagInfo { name: name.to_owned(), target: commit.id(), message });
         }
@@ -699,7 +697,7 @@ impl GitRepo {
 
     pub fn remotes(&self) -> Result<Vec<RemoteInfo>> {
         let mut remotes = Vec::new();
-        for name in self.repo.remotes()?.iter().flatten() {
+        for name in self.repo.remotes()?.iter().flatten().flatten() {
             let remote = self.repo.find_remote(name)?;
             remotes.push(RemoteInfo {
                 name: name.to_owned(),
@@ -785,7 +783,7 @@ fn commit_info(commit: &Commit<'_>) -> CommitInfo {
     CommitInfo {
         id: commit.id(),
         short_id: short_oid(commit.id()),
-        summary: commit.summary().unwrap_or_default().to_owned(),
+        summary: commit.summary().ok().flatten().unwrap_or_default().to_owned(),
         message: commit.message().unwrap_or_default().to_owned(),
         author_name: author.name().unwrap_or_default().to_owned(),
         author_email: author.email().unwrap_or_default().to_owned(),

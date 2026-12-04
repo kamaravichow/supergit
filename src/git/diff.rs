@@ -72,12 +72,6 @@ pub struct FileDiff {
     pub deletions: usize,
 }
 
-impl FileDiff {
-    pub fn is_empty(&self) -> bool {
-        self.hunks.is_empty() && !self.is_binary
-    }
-}
-
 /// One row of a side-by-side diff: the old line on the left, the new on the right.
 #[derive(Debug, Clone, Copy)]
 pub struct SplitRow<'a> {
@@ -91,33 +85,38 @@ pub fn split_rows(hunk: &Hunk) -> Vec<SplitRow<'_>> {
     let mut removed: Vec<&DiffLine> = Vec::new();
     let mut added: Vec<&DiffLine> = Vec::new();
 
-    let flush = |rows: &mut Vec<SplitRow<'_>>, removed: &mut Vec<&DiffLine>, added: &mut Vec<&DiffLine>| {
-        let count = removed.len().max(added.len());
-        for i in 0..count {
-            rows.push(SplitRow { left: removed.get(i).copied(), right: added.get(i).copied() });
-        }
-        removed.clear();
-        added.clear();
-    };
-
     for line in &hunk.lines {
         match line.kind {
             LineKind::Removed => {
                 // A removal after additions starts a new change block.
                 if !added.is_empty() {
-                    flush(&mut rows, &mut removed, &mut added);
+                    flush_change_block(&mut rows, &mut removed, &mut added);
                 }
                 removed.push(line);
             }
             LineKind::Added => added.push(line),
             LineKind::Context | LineKind::Meta => {
-                flush(&mut rows, &mut removed, &mut added);
+                flush_change_block(&mut rows, &mut removed, &mut added);
                 rows.push(SplitRow { left: Some(line), right: Some(line) });
             }
         }
     }
-    flush(&mut rows, &mut removed, &mut added);
+    flush_change_block(&mut rows, &mut removed, &mut added);
     rows
+}
+
+/// Emits pending removed/added lines side by side and clears them.
+fn flush_change_block<'a>(
+    rows: &mut Vec<SplitRow<'a>>,
+    removed: &mut Vec<&'a DiffLine>,
+    added: &mut Vec<&'a DiffLine>,
+) {
+    let count = removed.len().max(added.len());
+    for i in 0..count {
+        rows.push(SplitRow { left: removed.get(i).copied(), right: added.get(i).copied() });
+    }
+    removed.clear();
+    added.clear();
 }
 
 /// Converts every file in a git2 diff into a [`FileDiff`].

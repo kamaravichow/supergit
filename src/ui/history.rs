@@ -27,11 +27,13 @@ pub fn show(
     toolbar(ui, state, all_branches, actions);
     ui.separator();
 
-    let list_height = (ui.available_height() * 0.45).max(160.0);
+    let available = ui.available_height();
+    let list_height = (available * 0.45).max(160.0);
+    let max_list_height = (available - 120.0).max(101.0);
     egui::Panel::top("history-list")
         .resizable(true)
         .default_size(list_height)
-        .size_range(100.0..=ui.available_height() - 120.0)
+        .size_range(100.0..=max_list_height)
         .show(ui, |ui| commit_list(ui, state, actions));
 
     egui::CentralPanel::default().show(ui, |ui| commit_details(ui, state, diff_mode, actions));

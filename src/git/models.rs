@@ -133,7 +133,6 @@ pub struct HeadInfo {
     pub branch: Option<String>,
     pub commit: Option<Oid>,
     pub is_detached: bool,
-    pub is_unborn: bool,
 }
 
 impl HeadInfo {

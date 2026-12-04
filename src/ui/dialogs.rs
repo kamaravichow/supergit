@@ -45,7 +45,7 @@ pub enum DialogOutcome {
 }
 
 pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> DialogOutcome {
-    let response = Modal::new(Id::new("supergit-dialog")).show(ctx, |ui| {
+    let response = Modal::new(Id::unique("supergit-dialog")).show(ctx, |ui| {
         ui.set_width(440.0);
         match dialog {
             Dialog::Clone { url, parent_folder, folder_name } => clone_form(ui, url, parent_folder, folder_name),

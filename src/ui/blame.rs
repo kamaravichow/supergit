@@ -14,7 +14,7 @@ const META_WIDTH: f32 = 300.0;
 pub fn show(ctx: &egui::Context, blame: &BlameView, actions: &mut Vec<Action>) -> bool {
     let mut open = true;
     egui::Window::new(RichText::new(format!("Blame — {}", blame.path)).strong())
-        .id(egui::Id::new("blame-window"))
+        .id(egui::Id::unique("blame-window"))
         .open(&mut open)
         .default_size([960.0, 620.0])
         .resizable(true)
@@ -77,5 +77,5 @@ pub fn show(ctx: &egui::Context, blame: &BlameView, actions: &mut Vec<Action>) -
 
 /// Alternates the background per commit so blocks are easy to tell apart.
 fn lane_parity(id: git2::Oid) -> bool {
-    id.as_bytes()[0] % 2 == 0
+    id.as_bytes()[0].is_multiple_of(2)
 }

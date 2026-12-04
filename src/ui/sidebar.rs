@@ -16,7 +16,7 @@ pub fn show(ui: &mut Ui, state: &RepoState, actions: &mut Vec<Action>) {
     });
 }
 
-fn section(title: &str, count: usize) -> CollapsingHeader {
+fn section(title: &str, count: usize) -> CollapsingHeader<'_> {
     CollapsingHeader::new(RichText::new(format!("{title}  ({count})")).strong())
         .id_salt(title)
         .default_open(true)
